@@ -151,3 +151,32 @@ class DrawFromMeter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_a_draw_must_clear_the_units_own_scatter(self) -> None:
+        """A perfectly steady fan is the likely case, and it reads as zero
+        scatter: one watt of jitter above it is not a compressor [D120]."""
+        draw, meters = unit.DrawLearner(has_load_sensor=True), observe.UnitMeters()
+        for i in range(3):
+            meters.observe_resting(T0 + timedelta(seconds=30 * i), UNIT, 0.012)
+        meters.add(T0, UNIT, 0.013)
+        missing = models.Reading(None, models.ValueTag.MISSING)
+        head = models.HeadSnapshot(
+            CLIMATE, UNIT, True, "cool", 22.0, None, 24.0, None, "auto", None, None,
+            missing, models.CompressorState.UNKNOWN, models.CompressorSource.UNKNOWN, missing,
+        )
+        draw.observe(T0, [head], {}, observe.LoadHistory(), meters)
+        self.assertIsNone(draw.draw_at(UNIT, 2.0))
+
+    def test_a_draw_far_above_the_scatter_is_learned(self) -> None:
+        draw, meters = unit.DrawLearner(has_load_sensor=True), observe.UnitMeters()
+        for i in range(3):
+            meters.observe_resting(T0 + timedelta(seconds=30 * i), UNIT, 0.012)
+        meters.add(T0, UNIT, 0.172)
+        missing = models.Reading(None, models.ValueTag.MISSING)
+        head = models.HeadSnapshot(
+            CLIMATE, UNIT, True, "cool", 22.0, None, 24.0, None, "auto", None, None,
+            missing, models.CompressorState.UNKNOWN, models.CompressorSource.UNKNOWN, missing,
+        )
+        draw.observe(T0, [head], {}, observe.LoadHistory(), meters)
+        self.assertAlmostEqual(draw.draw_at(UNIT, 2.0) or 0.0, 0.16, places=2)
+

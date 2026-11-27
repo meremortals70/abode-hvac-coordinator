@@ -26,6 +26,9 @@ sensor.out_t,1,"2026-11-24 21:00:00",29.0,{}
 sensor.out_rh,1,"2026-11-24 21:00:00",61,{}
 sensor.load,1,"2026-11-24 21:00:00",850,{}
 sensor.solar,1,"2026-11-24 21:00:00",0,{}
+sensor.room,1,"2026-11-24 21:00:00",sleep,"{""band"":{""low"":23.0,""high"":25.5}}"
+sensor.room,2,"2026-11-24 21:10:00",occupied,"{""band"":null}"
+climate.living,1,"2026-11-24 21:00:00",cool,"{""temperature"":22.5,""hvac_action"":""cooling"",""current_temperature"":24.4}"
 """
 
 
@@ -88,6 +91,66 @@ class Reading(unittest.TestCase):
                     "outdoor_humidity": "sensor.out_rh",
                 },
             )
+
+
+
+class BandsAndUnits(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "export.csv"
+        self.path.write_text(CSV, encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.dir.cleanup()
+
+    def test_a_null_band_row_does_not_invent_one(self) -> None:
+        # the room publishes band: null whenever no band is in force, so the
+        # last band carries only as far as the caller allows [D030]
+        bands = hh.read_bands(self.path, "sensor.room")
+        band = bands.at(datetime(2026, 11, 24, 21, 5))
+        self.assertIsNotNone(band)
+        assert band is not None
+        self.assertEqual((band.low, band.high), (23.0, 25.5))
+        # by 21:15 the band is twenty minutes old: refused with a limit
+        self.assertIsNotNone(bands.at(datetime(2026, 11, 24, 21, 15), 3600.0))
+        self.assertIsNone(bands.at(datetime(2026, 11, 24, 22, 30), 1800.0))
+
+    def test_the_units_own_state_is_read_from_the_climate_entity(self) -> None:
+        units = hh.read_unit(self.path, "climate.living")
+        unit = units.at(datetime(2026, 11, 24, 21, 1))
+        self.assertIsNotNone(unit)
+        assert unit is not None
+        self.assertEqual((unit.mode, unit.setpoint, unit.action), ("cool", 22.5, "cooling"))
+        self.assertEqual(unit.own_temperature, 24.4)
+
+    def test_two_windows_merge_in_time_order(self) -> None:
+        second = Path(self.dir.name) / "later.csv"
+        second.write_text(
+            "entity_id,last_updated_ts,local_time,state,shared_attrs\n"
+            'sensor.room_t,9,"2026-11-24 21:03:00",24.0,{}\n'
+            'sensor.room_rh,9,"2026-11-24 21:03:00",55,{}\n'
+            'sensor.out_t,9,"2026-11-24 21:03:00",29.0,{}\n'
+            'sensor.out_rh,9,"2026-11-24 21:03:00",61,{}\n',
+            encoding="utf-8")
+        history = hh.read_room([self.path, second], room_id="living", climate="climate.living",
+                               entities={"room_temperature": "sensor.room_t",
+                                         "room_humidity": "sensor.room_rh",
+                                         "outdoor_temperature": "sensor.out_t",
+                                         "outdoor_humidity": "sensor.out_rh"})
+        times = [m for m, _ in history.room_temperature.points]
+        self.assertEqual(times, sorted(times))
+        self.assertIn(datetime(2026, 11, 24, 21, 3), times)
+
+    def test_a_window_can_be_restricted_by_time(self) -> None:
+        history = hh.read_room(self.path, room_id="living", climate="climate.living",
+                               entities={"room_temperature": "sensor.room_t",
+                                         "room_humidity": "sensor.room_rh",
+                                         "outdoor_temperature": "sensor.out_t",
+                                         "outdoor_humidity": "sensor.out_rh"})
+        cut = hh.restrict(history, datetime(2026, 11, 24, 21, 4), datetime(2026, 11, 24, 21, 30))
+        first, last = cut.window()
+        self.assertEqual(first, datetime(2026, 11, 24, 21, 5))
+        self.assertEqual(last, datetime(2026, 11, 24, 21, 5))
 
 
 if __name__ == "__main__":

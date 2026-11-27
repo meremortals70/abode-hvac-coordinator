@@ -1,25 +1,27 @@
-"""A room as the recorder saw it: readings from an export CSV.
+"""A room as the recorder saw it: readings from export CSVs (4.9).
 
 The architecture's plant for training is "the room's own learned model and
-recorded weather" (4.9). This module is the recorded half: it reads an export
-written by `tools/export_window.sh` (the recorder's rows for one window) and
-serves the readings a room needs, at any moment in that window.
+recorded weather" (4.9). This is the recorded half: the export written by
+`tools/export_window.sh` read back as the readings a room takes, the band it
+actually had, and the unit's own state.
 
-An export is one CSV with the columns `entity_id,last_updated_ts,local_time,
-state,shared_attrs`. A series is the rows for one entity, in time order. A
-reading at a moment is the last row at or before it, which is how the recorder
-is read: a sensor reports when it changes, not on a timer.
+An export is one CSV with `entity_id,last_updated_ts,local_time,state,
+shared_attrs`. A reading at a moment is the last row at or before it, which is
+how the recorder is read: a sensor reports when it changes, not on a timer.
+Lookups are by binary search, so a fortnight of history is not quadratic.
 
-Nothing here decides anything: it is input, and a reading that is not in the
-window is missing rather than guessed.
+Nothing here decides anything: it is input, and a reading outside the window
+is missing rather than guessed.
 """
 
 from __future__ import annotations
 
+import bisect
 import csv
-from collections.abc import Iterable, Mapping
+import json
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -36,20 +38,39 @@ class Series:
 
     entity: str
     points: tuple[tuple[datetime, float], ...]
+    times: tuple[datetime, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.times and self.points:
+            object.__setattr__(self, "times", tuple(p[0] for p in self.points))
 
     def at(self, when: datetime, limit_s: float | None = None) -> models.Reading:
         """The last reading at or before `when`; missing when there is none,
         or when it is older than `limit_s` [D030]."""
-        found: tuple[datetime, float] | None = None
-        for moment, value in self.points:
-            if moment > when:
-                break
-            found = (moment, value)
-        if found is None:
+        if not self.times:
             return models.Reading(None, VT.MISSING)
-        if limit_s is not None and (when - found[0]).total_seconds() > limit_s:
+        index = bisect.bisect_right(self.times, when) - 1
+        if index < 0:
             return models.Reading(None, VT.MISSING)
-        return models.Reading(found[1], VT.MEASURED)
+        moment, value = self.points[index]
+        if limit_s is not None and (when - moment).total_seconds() > limit_s:
+            return models.Reading(None, VT.MISSING)
+        return models.Reading(value, VT.MEASURED)
+
+
+def _series(entity: str, points: Iterable[tuple[datetime, float]]) -> Series:
+    ordered = tuple(sorted(points, key=lambda p: p[0]))
+    return Series(entity, ordered, tuple(p[0] for p in ordered))
+
+
+def _merge(*series: Series) -> Series:
+    """Several windows of one entity as one series, later rows winning ties."""
+    entity = next((s.entity for s in series if s.points), "")
+    by_time: dict[datetime, float] = {}
+    for s in series:
+        for moment, value in s.points:
+            by_time[moment] = value
+    return _series(entity, by_time.items())
 
 
 def read_series(path: str | Path, entity: str) -> Series:
@@ -65,8 +86,7 @@ def read_series(path: str | Path, entity: str) -> Series:
             except (KeyError, TypeError, ValueError):
                 continue  # "unknown", "unavailable", a non-number: not a reading
             points.append((moment, value))
-    points.sort(key=lambda p: p[0])
-    return Series(entity, tuple(points))
+    return _series(entity, points)
 
 
 def read_series_many(path: str | Path, entities: Iterable[str]) -> dict[str, Series]:
@@ -84,12 +104,129 @@ def read_series_many(path: str | Path, entities: Iterable[str]) -> dict[str, Ser
             except (KeyError, TypeError, ValueError):
                 continue
             by[entity].append((moment, value))
-    return {e: Series(e, tuple(sorted(points, key=lambda p: p[0]))) for e, points in by.items() if points}
+    return {e: _series(e, points) for e, points in by.items() if points}
+
+
+@dataclass(frozen=True, slots=True)
+class Band:
+    """The band in force at a moment, as the room published it."""
+
+    low: float
+    high: float
+
+
+@dataclass(frozen=True, slots=True)
+class Bands:
+    """The room's band over time: the cost the policy is judged on."""
+
+    points: tuple[tuple[datetime, Band], ...]
+    times: tuple[datetime, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.times and self.points:
+            object.__setattr__(self, "times", tuple(p[0] for p in self.points))
+
+    def at(self, when: datetime, limit_s: float | None = None) -> Band | None:
+        """The band in force at a moment. A null band row is not published
+        (there is no band while the room is unoccupied or Automatic control is
+        off), so a caller that needs a band *now* passes a limit and gets None
+        rather than last night's band [D030]."""
+        if not self.times:
+            return None
+        index = bisect.bisect_right(self.times, when) - 1
+        if index < 0:
+            return None
+        if limit_s is not None and (when - self.points[index][0]).total_seconds() > limit_s:
+            return None
+        return self.points[index][1]
+
+
+def _bands(points: Iterable[tuple[datetime, Band]]) -> Bands:
+    ordered = tuple(sorted(points, key=lambda p: p[0]))
+    return Bands(ordered, tuple(p[0] for p in ordered))
+
+
+def read_bands(path: str | Path, entity: str) -> Bands:
+    """The band each `sensor.<room>` row carries, in time order.
+
+    The export publishes the band the room actually had, so training never
+    invents one: the room's own band is the cost the policy is judged on."""
+    out: list[tuple[datetime, Band]] = []
+    with open(path, encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("entity_id") != entity:
+                continue
+            try:
+                moment = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M:%S")
+                attrs = json.loads(row.get("shared_attrs") or "{}")
+                if not isinstance(attrs, Mapping):
+                    continue
+                band = attrs.get("band") or {}
+                out.append((moment, Band(float(band["low"]), float(band["high"]))))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return _bands(out)
+
+
+@dataclass(frozen=True, slots=True)
+class Unit:
+    """The unit's own state at a moment, as the climate entity reported it."""
+
+    mode: str | None
+    setpoint: float | None
+    action: str | None
+    own_temperature: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class Units:
+    points: tuple[tuple[datetime, Unit], ...]
+    times: tuple[datetime, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.times and self.points:
+            object.__setattr__(self, "times", tuple(p[0] for p in self.points))
+
+    def at(self, when: datetime) -> Unit | None:
+        if not self.times:
+            return None
+        index = bisect.bisect_right(self.times, when) - 1
+        return self.points[index][1] if index >= 0 else None
+
+
+def _units(points: Iterable[tuple[datetime, Unit]]) -> Units:
+    ordered = tuple(sorted(points, key=lambda p: p[0]))
+    return Units(ordered, tuple(p[0] for p in ordered))
+
+
+def read_unit(path: str | Path, entity: str) -> Units:
+    """The climate entity's own rows: mode, setpoint, action and its reading."""
+    out: list[tuple[datetime, Unit]] = []
+    with open(path, encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            if row.get("entity_id") != entity:
+                continue
+            try:
+                moment = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M:%S")
+                attrs = json.loads(row.get("shared_attrs") or "{}")
+                if not isinstance(attrs, Mapping):
+                    continue
+                setpoint = attrs.get("temperature")
+                own = attrs.get("current_temperature")
+                out.append((moment, Unit(
+                    row.get("state"),
+                    float(setpoint) if isinstance(setpoint, (int, float)) else None,
+                    attrs.get("hvac_action"),
+                    float(own) if isinstance(own, (int, float)) else None,
+                )))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return _units(out)
 
 
 @dataclass(frozen=True, slots=True)
 class RoomHistory:
-    """One room's recorded window: the readings the model learns from, and
+    """One room's recorded windows: the readings the model learns from, and
     the weather the plan looks at."""
 
     room_id: str
@@ -101,28 +238,25 @@ class RoomHistory:
     house_load: Series | None = None
     solar: Series | None = None
     wind: Series | None = None
-    units: tuple[tuple[datetime, Unit], ...] = ()
+    units: Units = Units(())
 
     def window(self) -> tuple[datetime, datetime]:
         """The window the room's own readings cover."""
-        first = self.room_temperature.points[0][0] if self.room_temperature.points else None
-        last = self.room_temperature.points[-1][0] if self.room_temperature.points else None
-        if first is None or last is None:
+        if not self.room_temperature.points:
             raise ValueError("the room has no readings in this window")
-        return first, last
+        return self.room_temperature.points[0][0], self.room_temperature.points[-1][0]
 
     def snapshot(self, when: datetime, *, occupancy: bool = False) -> models.Snapshot:
         """The room at a moment, as Observe would have seen it: the readings
-        that exist, tagged MEASURED; the rest missing. The unit's mode is not
-        taken from the export, because the export has the house's, and the
-        plant is the model's own room driven by the recorded weather."""
+        that exist, tagged MEASURED; the rest missing."""
         outdoor_t = self.outdoor_temperature.at(when, 3 * 3600.0)
         outdoor_rh = self.outdoor_humidity.at(when, 3 * 3600.0)
-        sun = 1.0 if (self.solar is not None and self.solar.at(when, 900.0).value or 0.0) > 50.0 else 0.0
-        unit = unit_at(self.units, when) if self.units else None
+        solar = self.solar.at(when, 900.0).value if self.solar is not None else None
+        sun = 1.0 if (solar or 0.0) > 50.0 else 0.0
+        unit = self.units.at(when)
         mode = unit.mode if unit is not None else "fan_only"
         running = unit is not None and (unit.action == "cooling" or (
-            unit.mode in ("cool", "heat", "dry_") and unit.action is None))
+            unit.mode in ("cool", "heat", "dry") and unit.action is None))
         head = models.HeadSnapshot(
             self.climate, f"own:{self.climate}", True, mode,
             unit.setpoint if unit is not None else None,
@@ -157,22 +291,30 @@ class RoomHistory:
 
 def _scaled(series: Series, factor: float) -> Series:
     """A series in the units Observe uses: W to kW, knots to m/s."""
-    return Series(series.entity, tuple((moment, value * factor) for moment, value in series.points))
+    return _series(series.entity, ((moment, value * factor) for moment, value in series.points))
 
 
-def read_room(path: str | Path, *, room_id: str, climate: str, entities: Mapping[str, str]) -> RoomHistory:
-    """A room's window from an export. `entities` maps a Role to an entity id:
-    room_temperature, room_humidity, outdoor_temperature, outdoor_humidity,
-    and optionally house_load, solar, wind."""
-    series = read_series_many(path, entities.values())
+def read_room(paths: str | Path | Sequence[str | Path], *, room_id: str, climate: str,
+              entities: Mapping[str, str]) -> RoomHistory:
+    """A room's windows from one export or several. `entities` maps a role to
+    an entity id: room_temperature, room_humidity, outdoor_temperature,
+    outdoor_humidity, optionally house_load, solar, wind and unit."""
+    files = [paths] if isinstance(paths, (str, Path)) else list(paths)
+    parts = [read_series_many(f, entities.values()) for f in files]
+    merged: dict[str, Series] = {}
+    for entity in entities.values():
+        found = [p[entity] for p in parts if entity in p]
+        if found:
+            merged[entity] = _merge(*found)
+
     def get(role: str) -> Series:
         entity = entities[role]
-        if entity not in series:
+        if entity not in merged:
             raise ValueError(f"no readings for {role}: {entity}")
-        return series[entity]
-    optional = {role: series[entities[role]] for role in ("house_load", "solar", "wind")
-                if role in entities and entities[role] in series}
-    units = read_unit(path, entities["unit"]) if "unit" in entities else ()
+        return merged[entity]
+
+    optional = {role: merged[entities[role]] for role in ("house_load", "solar", "wind")
+                if role in entities and entities[role] in merged}
     # the export is in the house's units: watts for the meters, knots for the
     # wind. Observe works in kW and m/s, so convert here, once [D028]
     if "house_load" in optional:
@@ -181,6 +323,8 @@ def read_room(path: str | Path, *, room_id: str, climate: str, entities: Mapping
         optional["solar"] = _scaled(optional["solar"], 1e-3)
     if "wind" in optional:
         optional["wind"] = _scaled(optional["wind"], 0.514444)
+    units = _units([u for f in files for u in read_unit(f, entities["unit"]).points]) \
+        if "unit" in entities else Units(())
     return RoomHistory(
         room_id=room_id,
         climate=climate,
@@ -193,106 +337,55 @@ def read_room(path: str | Path, *, room_id: str, climate: str, entities: Mapping
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Band:
-    """The band in force at a moment, as the room published it."""
+def restrict(history: RoomHistory, start: datetime, end: datetime) -> RoomHistory:
+    """The room's readings between two moments, by row.
 
-    low: float
-    high: float
+    This is how a holdout is taken: the split is on the row's own timestamp,
+    never on a file name, so no scored row can also be a trained row."""
+    def within(series: Series | None) -> Series | None:
+        if series is None:
+            return None
+        return _series(series.entity, ((m, v) for m, v in series.points if start <= m <= end))
 
-
-def read_bands(path: str | Path, entity: str) -> tuple[tuple[datetime, Band], ...]:
-    """The band each `sensor.<room>` row carries, in time order.
-
-    The export publishes the band the room actually had, so training never
-    invents one: the room's own band is the cost the policy is judged on."""
-    import json as _json
-
-    out: list[tuple[datetime, Band]] = []
-    with open(path, encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            if row.get("entity_id") != entity:
-                continue
-            try:
-                moment = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M:%S")
-                attrs = _json.loads(row.get("shared_attrs") or "{}")
-                band = attrs.get("band") or {}
-                out.append((moment, Band(float(band["low"]), float(band["high"]))))
-            except (KeyError, TypeError, ValueError):
-                continue
-    out.sort(key=lambda p: p[0])
-    return tuple(out)
+    return RoomHistory(
+        room_id=history.room_id,
+        climate=history.climate,
+        room_temperature=within(history.room_temperature),
+        room_humidity=within(history.room_humidity),
+        outdoor_temperature=within(history.outdoor_temperature),
+        outdoor_humidity=within(history.outdoor_humidity),
+        house_load=within(history.house_load),
+        solar=within(history.solar),
+        wind=within(history.wind),
+        units=_units([(m, u) for m, u in history.units.points if start <= m <= end]),
+    )
 
 
-def band_at(bands: tuple[tuple[datetime, Band], ...], when: datetime) -> Band | None:
-    """The last band at or before a moment."""
-    found: Band | None = None
-    for moment, band in bands:
-        if moment > when:
-            break
-        found = band
-    return found
+def restrict_bands(bands: Bands, start: datetime, end: datetime) -> Bands:
+    return _bands([(m, b) for m, b in bands.points if start <= m <= end])
 
 
-@dataclass(frozen=True, slots=True)
-class Unit:
-    """The unit's own state at a moment, as the climate entity reported it."""
-
-    mode: str | None
-    setpoint: float | None
-    action: str | None
-    own_temperature: float | None
+def read_bands_many(paths: str | Path | Sequence[str | Path], entity: str) -> Bands:
+    files = [paths] if isinstance(paths, (str, Path)) else list(paths)
+    return _bands([p for f in files for p in read_bands(f, entity).points])
 
 
-def read_unit(path: str | Path, entity: str) -> tuple[tuple[datetime, Unit], ...]:
-    """The climate entity's own rows: mode, setpoint, action and its reading."""
-    import json as _json
-
-    out: list[tuple[datetime, Unit]] = []
-    with open(path, encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            if row.get("entity_id") != entity:
-                continue
-            try:
-                moment = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M:%S")
-                attrs = _json.loads(row.get("shared_attrs") or "{}")
-                setpoint = attrs.get("temperature")
-                own = attrs.get("current_temperature")
-                out.append((moment, Unit(
-                    row.get("state"),
-                    float(setpoint) if isinstance(setpoint, (int, float)) else None,
-                    attrs.get("hvac_action"),
-                    float(own) if isinstance(own, (int, float)) else None,
-                )))
-            except (KeyError, TypeError, ValueError):
-                continue
-    out.sort(key=lambda p: p[0])
-    return tuple(out)
-
-
-def unit_at(units: tuple[tuple[datetime, Unit], ...], when: datetime) -> Unit | None:
-    found: Unit | None = None
-    for moment, unit in units:
-        if moment > when:
-            break
-        found = unit
-    return found
-
-
-def conditions_ahead(history: RoomHistory, when: datetime, steps: int, step_minutes: int = 5) -> list[Any]:
+def conditions_ahead(history: RoomHistory, when: datetime, steps: int,
+                     step_minutes: int = 5) -> list[Any]:
     """The recorded weather ahead of a moment, as the plan's Conditions.
 
     Training may look ahead: the window is the past, and the weather that
     followed is recorded. Nothing here is a forecast the house did not have —
     it is what the plan would have seen had the forecast been exact."""
-    from datetime import timedelta
-
     from tests.pure._load import load as _load
 
     plan = _load("control.plan")
     out: list[Any] = []
     for i in range(1, steps + 1):
         moment = when + timedelta(minutes=step_minutes * i)
+        # one limit, the plan's own three hours [D030]: a window whose
+        # weather is older than that is not a decision, and the caller drops
+        # it rather than pricing a day on yesterday's reading
         outdoor = history.outdoor_temperature.at(moment, 3 * 3600.0).value
         rh = history.outdoor_humidity.at(moment, 3 * 3600.0).value
         if outdoor is None or rh is None:

@@ -462,7 +462,7 @@ Whether the compressor ran decides which rate the filter is told the unit delive
 | 1. Compressor frequency | Running above 0 Hz [Prop] |
 | 2. A meter on the unit's circuit | The unit learns a stopped distribution from settled readings taken once every head on it has been off or in fan-only for 30 seconds, and a running distribution from readings a frequency sensor or `hvac_action` labels; the learned draw starts the second when it has none. A reading is weighed against both as a log likelihood ratio, and the meter is silent unless one wins decisively. One meter per isolator switch, and an isolator feeds one compressor, so the reading is that compressor's whichever head asks. The heat filter's normalized innovation says when an answer was wrong; that reading moves to the other distribution and stays as learning. Until three stopped readings exist the meter cannot say and the next rung answers [D110][D119][D120] |
 | 3. `hvac_action` | Cooling, heating or drying is running; idle, fan or off is not [D025] |
-| 4. House power | Off or fan-only is not running (row 0). In any other mode the house power is watched: a rise of the step (half the unit's learned draw, never under three times the house power's learned noise; that alone before any draw is learned [Der]) in its average over the last minute against its median over the 3 minutes before is the compressor starting, and that median is where the power stands with it stopped; a fall to within half a step of that is it stopping. A fall that stays above it is an inverter slowing near its setpoint, not a stop. A head put to work from off or fan-only starts stopped. A state it finds teaches no draw, since it is dated after the change [D101][D028] |
+| 4. House power | Off or fan-only is not running (row 0). In any other mode the house power is watched: a rise of the step (half the unit's learned draw, never under three times the house power's learned noise; that alone before any draw is learned [Der]) in its average over the last minute against its median over the 3 minutes before is the compressor starting, and that median is where the power stands with it stopped; a fall back to that within half the noise step (1.5x the house power's learned noise) is it stopping. A fall that stays above it is an inverter slowing near its setpoint, not a stop. A head put to work from off or fan-only starts stopped. A state it finds teaches no draw, since it is dated after the change [D101][D028] |
 | 5. Unknown | Not learned from; the trace says so [Prop]. In a mode that runs the compressor (cool, dry, heat) it counts as running wherever the component decides what to do: the power budget and the Enforced turn-off, the plan, the day's cost, the short-cycle guard and an opening's grace [D028] |
 
 The source that answered is recorded every cycle [D006].
@@ -623,7 +623,8 @@ DESIGN VALUES
       in its last minute's average over the 3 minutes' median before
       of half the learned draw, never under three times the house
       power's learned noise (that alone before a draw is learned);
-      a stop is a fall to within half that of where it stood stopped;
+      a stop is a fall back to within half the noise step (1.5x the
+      house power's learned noise) of where it stood stopped;
       it teaches the draw learner nothing ..................... [Prop][Der]
   the house power's noise: from the last 120 readings' second
       differences, (y_k - 2y_k-1 + y_k-2)^2 / 6, their median / 0.455;
@@ -1307,20 +1308,28 @@ GIVE BACK: u, e, the P, I and D terms, the gains
 #### control/rl.py
 
 ```text
-FILE control/rl.py — a learned policy (shadow until promoted)          [I7]
+FILE control/rl.py — a learned policy (shadow until promoted)          [I7][D121]
 
-DOES NOTHING until a trained policy file exists for this room.
+PROPOSES ONLY. A room with no stored policy has no learner, so the plan and
+PID are in charge by fact, not by rule. With one, the learner names an action
+every cycle and nothing acts on it; the handover that would let it drive is
+not built, so `RoomControl.in_charge` reports the plan and PID (4.9).
 
 TRAINING, outside Home Assistant:                                      [R14]
   a simulator built from this room's learned model and recorded weather
   the learning algorithm .................................... [NYE]
   never explores in the live room
 
-EVERY CYCLE, once a policy file exists:
-  inputs: distance from the centre, slope, drift, outdoor temperature,
-          sun, price now and next hour, time of day, the mass estimate
-  proposed rate = the policy's answer, within everything plan.py's
-  NOT ALLOWED list forbids
+EVERY CYCLE, once a room holds a policy:
+  inputs: the measured room, its own published band, distance from the
+          centre, how far outside the band, price now and next hour,
+          outdoor temperature now and over the horizon, sun, time of day,
+          the mass estimate, and whether the unit runs. Slope and drift are
+          not in it yet: see [D121]
+  chooses the allowed action its weights prefer (plan.allowed_actions), the
+  minimum run and rest being facts about the equipment
+  recorded as other_proposal; acted on by nobody
+  kept in the room's own stored record, not in a file
 ```
 
 #### control/arbiter.py
@@ -1735,7 +1744,7 @@ FILE memory.py — what survives
 
 WHERE: Home Assistant storage, one file with a version number:      [Prop]
        .storage/abode_hvac_coordinator
-       RL policy files beside it, one per room
+       the learned policy inside each room's record, not a file [D121]
        no records of readings are kept: the filter's state is what
        was learned from them                                         [Prop]
 

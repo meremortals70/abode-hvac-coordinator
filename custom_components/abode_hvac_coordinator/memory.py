@@ -28,7 +28,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .control.arbiter import Arbiter
-from .control.rl import LinearPolicy, policy_from_dict, policy_to_dict
+from .control.rl import LinearPolicy, RatePolicy, policy_from_dict, policy_to_dict
 from .model import RoomModel
 from .model.filter import HeatFilter
 from .model.humidity import HumidityFilter
@@ -72,7 +72,10 @@ class RoomState:
     profile: CapabilityProfile | None = None  # [D048]
     yesterday: DayScore | None = None  # the scorecard, so its sensors show yesterday after a restart
     today: dict[str, Any] | None = None  # the scorecard's day so far, so a restart does not drop it
-    policy: LinearPolicy | None = None  # the learned controller's weights, if one was fitted (4.9)
+    # the learned controller's weights, action or rate policy, if one was fitted (4.9)
+    # a policy proposes and is not acted on; its input set and the fact
+    # that a proposal is recorded before the algorithm is established: [D121]
+    policy: LinearPolicy | RatePolicy | None = None
 
 
 def _finite(value: Any) -> float | None:
@@ -381,6 +384,10 @@ def replay(
                 forecast_temperature_unit=t_unit, forecast_wind_unit=w_unit, tariff=(), load_history=LoadHistory(),
                 commands={}, draw_kw=dict(draw_kw or {}), unit_meters=unit_meters, meter_history=meters,
                 system_temperature_unit=system_temperature_unit,
+                # the replay sees one room's history only, so it falls back to
+                # this room's heads when it settles a fan level; a room seeded
+                # while sharing a unit may learn the level from a reading taken
+                # while the neighbour ran [D119][D120][D121]
             )
             local = t.astimezone(tz)
             # the replay does not load the presence sensor, so it cannot say

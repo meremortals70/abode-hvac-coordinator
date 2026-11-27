@@ -113,8 +113,26 @@ class MinuteSample:
     # the unit meter readings this minute, and whether one of them answered
     # the compressor question: the room uses its own prediction error to
     # correct a meter that said the wrong thing [D120]
-    meter: tuple[tuple[str, float], ...] = ()
-    meter_used: bool = False
+    meter: tuple[tuple[str, float, bool, bool], ...] = ()
+
+
+def _meter_readings(snapshot: Snapshot) -> tuple[tuple[str, float, bool, bool], ...]:
+    """Each unit's meter reading once: kW, whether that unit's meter answered,
+    and whether that unit ran. Two heads on one meter contribute one entry,
+    with "answered" true if either did [D117][D120]."""
+    by: dict[str, tuple[float, bool, bool]] = {}
+    for head in snapshot.heads:
+        if head.power.tag is not ValueTag.MEASURED or head.power.value is None:
+            continue
+        meter_answered = head.compressor_source is CompressorSource.METER
+        running = head.compressor is CompressorState.RUNNING
+        seen = by.get(head.outdoor_unit)
+        by[head.outdoor_unit] = (
+            head.power.value,
+            meter_answered or (seen[1] if seen else False),
+            running or (seen[2] if seen else False),
+        )
+    return tuple((unit, *values) for unit, values in by.items())
 
 
 def minute_sample(snapshot: Snapshot, local_hour: float) -> MinuteSample:
@@ -159,9 +177,7 @@ def minute_sample(snapshot: Snapshot, local_hour: float) -> MinuteSample:
         compressor_known=known,
         compressor_running=running,
         opening=1.0 if any(f.value is True for f in snapshot.openings) else 0.0,
-        meter=tuple((h.outdoor_unit, h.power.value) for h in snapshot.heads
-                    if h.power.tag is ValueTag.MEASURED and h.power.value is not None),
-        meter_used=any(h.compressor_source is CompressorSource.METER for h in snapshot.heads),
+        meter=_meter_readings(snapshot),
     )
 
 

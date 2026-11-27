@@ -33,6 +33,7 @@ from .const import (
     LOAD_STEP_SIGMAS,
     LOAD_WATCH_RECENT_S,
     METER_KEEP_S,
+    METER_LABEL_MAX_AGE_S,
     METER_MODEL_DRAW_SD_FRACTION,
     METER_MODEL_MIN_SAMPLES,
     METER_MODEL_MIN_VAR_KW2,
@@ -310,11 +311,11 @@ class UnitMeters:
             mine = getattr(self, attr)
             for unit, readings in getattr(other, attr).items():
                 target = mine.setdefault(unit, deque())
-                have = set(target)
-                for sample in readings:
-                    if sample not in have:
-                        target.append(sample)
-                        have.add(sample)
+                # merge in time order before trimming: appending a replay
+                # after newer live readings would evict the newest learning
+                merged = sorted(set(target) | set(readings))
+                target.clear()
+                target.extend(merged)
                 if target:
                     if attr == "samples":
                         self._keep(target, target[-1][0])
@@ -396,6 +397,23 @@ class UnitMeters:
         readings = [kw for _, kw in self.rest_samples.get(unit, ())]
         return statistics.median(readings) if readings else None
 
+    def noise(self, unit: str) -> float | None:
+        """The spread of this unit's own settled readings, kW: the meter's own
+        noise for that unit, from its stopped samples. A draw inside this is
+        the fan level moving, not the compressor [D120]."""
+        readings = self.rest_samples.get(unit)
+        if readings is None:
+            return None
+        values: list[float] = [value for _, value in readings]
+        if len(values) < 3:
+            return None
+        mean: float = sum(values) / len(values)
+        spread: float = (sum((v - mean) ** 2 for v in values) / len(values)) ** 0.5
+        # the meter reports to the nearest watt; a distribution cannot be
+        # more certain than that, so a steady fan is not zero scatter [D028]
+        floor: float = math.sqrt(METER_MODEL_MIN_VAR_KW2)
+        return float(max(spread, floor))
+
     def draw(self, unit: str) -> float | None:
         """What this unit draws now, kW: the meter above its resting level.
         None while either the reading or the resting level is unknown."""
@@ -457,6 +475,14 @@ class _LoadStepMemory:
     base: float | None = None  # the house power with this compressor stopped
 
 
+def _fresh(power: Any) -> bool:
+    """A reading that may label the meter: measured, present, and no older than
+    a cycle. A dead sensor's last value is not evidence about this minute
+    [D030][D120]."""
+    return (power.tag is ValueTag.MEASURED and power.value is not None
+            and power.age_s is not None and power.age_s <= METER_LABEL_MAX_AGE_S)
+
+
 def _outdoor_unit(climate: str, name: str | None) -> str:
     """A head with no outdoor-unit name is its own outdoor unit [D020]."""
     return name if name else f"own:{climate}"
@@ -493,6 +519,9 @@ class RoomObserver:
         meter_history: UnitMeters | None = None,
         system_temperature_unit: str = "°C",
         measured_clear: float | None = None,
+        # the outdoor units whose every head, in every room, is off or in
+        # fan-only: a fan level may only be learned where that is true [D119]
+        settled_units: frozenset[str] | None = None,
     ) -> Snapshot:
         """BUILD SNAPSHOT for this room from the raw states handed over.
 
@@ -526,6 +555,12 @@ class RoomObserver:
             for h in heads:
                 by_unit.setdefault(h.outdoor_unit, []).append(h)
             for unit, group in by_unit.items():
+                # every head on the unit, in every room, must be off or in
+                # fan-only: another room's head cooling on the same unit is
+                # this unit running, not this unit's fan level [D119]
+                if settled_units is not None and unit not in settled_units:
+                    self._rest_since.pop(unit, None)
+                    continue
                 if not all(h.mode in _MODES_NOT_RUNNING for h in group):
                     self._rest_since.pop(unit, None)
                     continue
@@ -533,8 +568,9 @@ class RoomObserver:
                 if (now - since).total_seconds() < METER_REST_SETTLE_S:
                     continue
                 settled = next((h.power for h in group
-                                if h.power.tag is ValueTag.MEASURED and h.power.value is not None
-                                and h.power.age_s is not None and h.power.age_s <= METER_KEEP_S), None)
+                                if _fresh(h.power)
+                                and h.power.age_s is not None
+                                and h.power.age_s <= (now - since).total_seconds() - METER_REST_SETTLE_S), None)
                 if settled is not None:
                     meter_history.observe_resting(now, unit, settled.value)
         room_t = _stand_in(room_t, [h.own_temperature for h in heads])
@@ -680,7 +716,7 @@ class RoomObserver:
         # reading labels the meter for the running or stopped distribution.
         if frequency.tag is ValueTag.MEASURED and frequency.value is not None:
             running = frequency.value > 0.0
-            if meter_history is not None and power.tag is ValueTag.MEASURED:
+            if meter_history is not None and _fresh(power):
                 if running:
                     meter_history.observe_running(now, outdoor_unit, power.value)
                 else:
@@ -695,11 +731,11 @@ class RoomObserver:
                 return state, CompressorSource.METER
         # 3. hvac_action reported [D025], another label for the meter model
         if action in _ACTION_RUNNING:
-            if meter_history is not None and power.tag is ValueTag.MEASURED:
+            if meter_history is not None and _fresh(power):
                 meter_history.observe_running(now, outdoor_unit, power.value)
             return CompressorState.RUNNING, CompressorSource.HVAC_ACTION
         if action in _ACTION_NOT_RUNNING:
-            if meter_history is not None and power.tag is ValueTag.MEASURED:
+            if meter_history is not None and _fresh(power):
                 meter_history.observe_resting(now, outdoor_unit, power.value)
             return CompressorState.STOPPED, CompressorSource.HVAC_ACTION
         memory = self._load_steps.setdefault(climate, _LoadStepMemory())

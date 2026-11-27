@@ -1,0 +1,22 @@
+#!/bin/sh
+# Refuse a commit whose checks fail. Installed by `git config core.hooksPath .githooks`.
+# Bypass with `git commit --no-verify`; nothing here is absolute.
+set -e
+if [ ! -x /tmp/rv/bin/ruff ] || [ ! -x /tmp/ha/bin/mypy ]; then
+  echo "pre-commit: the check venvs are missing; see environment.md" >&2
+  exit 1
+fi
+/tmp/rv/bin/ruff check custom_components tests
+rm -rf /tmp/mypywork
+mkdir -p /tmp/mypywork
+cp -r custom_components mypy.ini /tmp/mypywork/
+touch /tmp/mypywork/custom_components/__init__.py
+(cd /tmp/mypywork && /tmp/ha/bin/mypy --strict --config-file mypy.ini custom_components)
+python3 -m unittest discover -s tests/pure -t . >/tmp/pre-commit-pure.log 2>&1 || {
+  tail -25 /tmp/pre-commit-pure.log >&2
+  exit 1
+}
+tail -3 /tmp/pre-commit-pure.log
+if [ "${VERIFY_FULL:-0}" = "1" ]; then
+  /tmp/ha/bin/python -m pytest tests/ha -q
+fi

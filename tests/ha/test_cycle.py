@@ -841,7 +841,12 @@ async def test_a_room_with_a_policy_proposes_beside_the_plan(
     from custom_components.abode_hvac_coordinator.model import RoomModel
     from custom_components.abode_hvac_coordinator.model.filter import HeatFilter
 
-    policy = rl.LinearPolicy(tuple(0.0 for _ in rl.FEATURE_NAMES))
+    # a policy that prefers rest by a mile, so the recorded proposal can only
+    # be rest's rate if the policy was consulted: the first allowed action is
+    # a cooling rate, not rest
+    weights = [0.0 for _ in rl.FEATURE_NAMES]
+    weights[rl.FEATURE_NAMES.index("rest")] = 10.0
+    policy = rl.LinearPolicy(tuple(weights))
     state = mem.RoomState(model=RoomModel(heat=HeatFilter.start(24.0)), policy=policy)
     hass_storage["abode_hvac_coordinator"] = {
         "version": 1, "minor_version": 1, "key": "abode_hvac_coordinator",
@@ -854,7 +859,7 @@ async def test_a_room_with_a_policy_proposes_beside_the_plan(
     await _tick(hass, freezer, timedelta(seconds=30))
     run = coordinator.rooms[ROOM_ID]
     assert run.control.rl.learned is not None
-    assert run.other_proposal is not None  # recorded beside the plan
+    assert run.other_proposal == pytest.approx(0.0)  # rest, chosen by the policy
     assert hass.states.get("sensor.office_controller").state == "plan_pid"  # and not acted on
 
 

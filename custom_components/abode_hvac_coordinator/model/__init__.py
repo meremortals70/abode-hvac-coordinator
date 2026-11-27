@@ -78,9 +78,9 @@ class RoomModel:
                 self.unit.observe_rate(sample.compressor_running and sample.compressor_known, steady,
                                        self.unit.lowest_rate(fig, sample.direction))
         self._moisture_minute(sample)
-        for unit, kw in sample.meter:
+        for unit, kw, used, ran in sample.meter:
             self._meter_minutes.append(
-                _MeterMinute(sample.time, unit, kw, sample.compressor_running, sample.meter_used,
+                _MeterMinute(sample.time, unit, kw, ran, used,
                              sample.direction or sample.mode_direction)
             )
         self._last_minute = sample

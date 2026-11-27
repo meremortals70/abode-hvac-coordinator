@@ -44,8 +44,13 @@ class Seeding(unittest.TestCase):
         histories = {
             "sensor.t": [raw("sensor.t", "24.0", unit_of_measurement="°C")],
             "climate.office": [raw("climate.office", "off", current_temperature=24.0)],
+            # a real recorder emits a reading every few seconds: the meter's
+            # fan level is learned only from a reading taken after the head
+            # has settled, so a single static reading cannot teach it [D120]
             "sensor.power": [
-                raw("sensor.power", str(w), unit_of_measurement="W") for w in (10, 20, 30)
+                models.RawState("sensor.power", str(w), {"unit_of_measurement": "W"},
+                                NOW + timedelta(seconds=30 * k), NOW + timedelta(seconds=30 * k))
+                for k in range(13) for w in (10,)
             ],
         }
         meters = observe.UnitMeters()

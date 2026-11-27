@@ -8,6 +8,7 @@ from typing import Any
 
 from tests.pure._load import load
 
+filt = load("model.filter")
 observe = load("observe")
 models = load("models")
 
@@ -637,3 +638,73 @@ class History(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class MeterEvidence(unittest.TestCase):
+    """What the meter may learn, and from which reading [D119][D120]."""
+
+    def fan_states(self, watts: str, when: Any, age: float) -> dict[str, Any]:
+        states = base_states()
+        states["climate.office"] = models.RawState(
+            "climate.office", "fan_only",
+            {"temperature": 23.0, "current_temperature": 24.0, "fan_mode": "auto"}, when, when)
+        reported = when - timedelta(seconds=age)
+        states["sensor.meter"] = models.RawState(
+            "sensor.meter", watts, {"unit_of_measurement": "W"}, reported, reported)
+        return states
+
+    def test_a_reading_taken_before_the_settle_point_teaches_nothing(self) -> None:
+        # the 60 s reading was taken 50 s ago, 20 s before the head had even
+        # settled: it may still be the compressor's last draw, so it is not
+        # the fan level [D119]
+        unit = "u1"
+        obs = observe.RoomObserver(room(heads=(models.HeadConfig("climate.office", unit, None, "sensor.meter"),)))
+        meters = observe.UnitMeters()
+        # 29 s at 30 s elapsed: taken one second before the head settled,
+        # still the spin-down draw. 120 s at 300 s elapsed: too old to label.
+        for offset, watts, age in ((-1, 500, 30.0), (0, 500, 29.0), (30, 20, 0.0),
+                                   (60, 10, 50.0), (300, 900, 120.0)):
+            when = NOW + timedelta(seconds=offset)
+            build(observer=obs, now=when, states=self.fan_states(str(watts), when, age),
+                  unit_meters={unit: "sensor.meter"}, meter_history=meters)
+        self.assertEqual([value for _, value in meters.rest_samples[unit]], [0.02])
+
+    def test_a_stale_reading_cannot_label_the_meter(self) -> None:
+        # a frequency sensor says 0 Hz now, but the meter last reported 14
+        # minutes ago: a dead sensor's value is not evidence about this minute
+        unit = "own:climate.office"
+        meters = observe.UnitMeters()
+        states = base_states()
+        states["climate.office"] = raw("climate.office", "cool", temperature=23.0,
+                                       current_temperature=24.0, fan_mode="auto")
+        states["sensor.hz"] = raw("sensor.hz", "0")
+        states["sensor.meter"] = models.RawState(
+            "sensor.meter", "900", {"unit_of_measurement": "W"},
+            NOW - timedelta(seconds=840), NOW - timedelta(seconds=840))
+        build(states=states, r=room(heads=(models.HeadConfig("climate.office", unit, "sensor.hz", "sensor.meter"),)),
+              unit_meters={unit: "sensor.meter"}, meter_history=meters)
+        self.assertNotIn(unit, meters.rest_samples)
+
+    def test_each_unit_carries_its_own_meters_answer(self) -> None:
+        # one head's meter answered and another's did not: a correction must
+        # reach only the unit whose meter spoke [D120]
+        heads = (models.HeadConfig("climate.office", "u1", None, "sensor.meter1"),
+                 models.HeadConfig("climate.den", "u2", None, "sensor.meter2"))
+        states = base_states()
+        states["climate.office"] = raw("climate.office", "cool", temperature=23.0,
+                                       current_temperature=24.0, fan_mode="auto", hvac_action="cooling")
+        states["climate.den"] = raw("climate.den", "cool", temperature=23.0,
+                                    current_temperature=24.0, fan_mode="auto", hvac_action="cooling")
+        states["sensor.meter1"] = raw("sensor.meter1", "1300", unit_of_measurement="W")
+        states["sensor.meter2"] = raw("sensor.meter2", "900", unit_of_measurement="W")
+        meters = observe.UnitMeters()
+        for i, w in enumerate((10, 20, 30)):
+            when = NOW + timedelta(seconds=30 * i)
+            meters.add(when, "u1", w / 1000.0)
+            meters.observe_resting(when, "u1", w / 1000.0)
+        snap = build(states=states, r=room(heads=heads),
+                     unit_meters={"u1": "sensor.meter1", "u2": "sensor.meter2"},
+                     meter_history=meters, draw_kw={"u1": 1.2, "u2": 1.2})
+        readings = {unit: (used, ran) for unit, _kw, used, ran in filt._meter_readings(snap)}
+        self.assertEqual(readings["u1"], (True, True))
+        self.assertEqual(readings["u2"], (False, True))
+

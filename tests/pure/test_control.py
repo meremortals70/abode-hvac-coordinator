@@ -936,14 +936,6 @@ class PidTests(unittest.TestCase):
         self.assertAlmostEqual(after, before, places=9)
 
 
-class Rl(unittest.TestCase):
-    def test_nothing_without_a_policy(self) -> None:
-        state = rl.RlState(0.0, 0.0, 0.0, 25.0, 0.0, 0.1, 0.1, 12.0, 24.0)
-        self.assertIsNone(rl.RlController().propose(state, lambda r: r))
-        c = rl.RlController(policy=lambda s: 9.0)
-        self.assertEqual(c.propose(state, lambda r: min(r, 6.0)), 6.0)
-
-
 def day(rl_out: float, rl_cost: float, plan_out: float = 0.0, plan_cost: float = 1.0, fidelity: float = 0.1,
         other: bool = True) -> Any:
     plan_score = arb.DayScore(plan_out, plan_cost)
@@ -1007,11 +999,13 @@ class WhoIsInCharge(unittest.TestCase):
         rc.arbiter.in_charge = models.Controller.RL
         self.assertIs(rc.in_charge, models.Controller.PLAN_PID)
 
-    def test_with_a_policy_the_arbiter_s_answer_stands(self) -> None:
+    def test_a_policy_alone_does_not_put_the_learner_in_charge(self) -> None:
+        # a stored policy only proposes; nothing executes its choice, so the
+        # plan and PID still drive and the sensor must not say otherwise (4.9)
         rc = control.RoomControl()
         rc.rl.learned = rl.RatePolicy(tuple(0.0 for _ in rl.STATE_FEATURE_NAMES))
         rc.arbiter.in_charge = models.Controller.RL
-        self.assertIs(rc.in_charge, models.Controller.RL)
+        self.assertIs(rc.in_charge, models.Controller.PLAN_PID)
 
 
 class RoomControlTests(unittest.TestCase):

@@ -106,6 +106,13 @@ class Features(unittest.TestCase):
                 self.assertEqual(len(feats), len(rl.FEATURE_NAMES))
                 self.assertTrue(all(math.isfinite(f) for f in feats), feats)
 
+    def test_the_situation_prefers_the_reading_over_the_filter(self) -> None:
+        # [D106]: the plan starts from the measured room, so the policy must
+        # see the same present. With no t_now this test cannot tell the two
+        # apart, which is why the filter is set well below the reading.
+        s = rl.situation(inputs(heat=heat(20.0), t_now=25.0, e_now=E_ROOM))
+        self.assertAlmostEqual(s.index, hci.index_from_e(25.0, E_ROOM), places=9)
+
     def test_the_situation_is_the_measured_room(self) -> None:
         """The policy sees the reading, not a remembered estimate, and its
         index is the comfort index of that reading [D106][D009]."""
@@ -392,6 +399,20 @@ class ProposingBesideThePlan(unittest.TestCase):
         # and a policy that prefers what is not offered still answers from the list
         narrowed = [REST, COOL]
         self.assertIn(rl.RlController(learned=learned).propose_action(s, narrowed), narrowed)
+
+
+
+class RateChoice(unittest.TestCase):
+    def test_a_rate_policy_takes_the_action_nearest_its_rate(self) -> None:
+        # the policy's output is a rate (4.9): the action taken is the allowed
+        # one whose rate is nearest, so the sign still chooses the way
+        weights = [0.0] * len(rl.STATE_FEATURE_NAMES)
+        weights[rl.STATE_FEATURE_NAMES.index("bias")] = 3.0
+        policy = rl.RatePolicy(tuple(weights))
+        soft = models.PlanAction(models.StepKind.COOL, 1.0, None)
+        hard = models.PlanAction(models.StepKind.COOL, 6.0, None)
+        self.assertAlmostEqual(policy.rate(rl.situation(inputs())), 3.0)
+        self.assertIs(policy.choose(rl.situation(inputs()), [hard, soft]), soft)
 
 
 if __name__ == "__main__":

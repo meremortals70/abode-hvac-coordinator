@@ -1075,6 +1075,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             meter_history=self.meters,
             system_temperature_unit=system_unit,
             measured_clear=self._clear_now,
+            settled_units=self._settled_units(states),
         )
         run.snapshot = snap
         model = run.model
@@ -1179,6 +1180,20 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                     efforts.setdefault((h.outdoor_unit, run.config.room_id), []).append(e)
         draw = self.house_state.draw
         return {k: draw.draw_at(k[0], sum(v) / len(v)) for k, v in efforts.items()}
+
+    def _settled_units(self, states: Mapping[str, RawState]) -> frozenset[str]:
+        """Outdoor units where every head in the house is off or in fan-only.
+
+        A room's own heads are not enough: the same unit can be running for
+        another room, and its meter would then teach that running draw as the
+        unit's fan level [D119][D120]."""
+        by: dict[str, list[str | None]] = {}
+        for run in self.rooms.values():
+            for head in run.config.heads:
+                unit = head.outdoor_unit or f"own:{head.climate}"
+                state = states.get(head.climate)
+                by.setdefault(unit, []).append(state.state if state is not None else None)
+        return frozenset(unit for unit, modes in by.items() if all(mode in ("off", "fan_only") for mode in modes))
 
     def _draw_for_rate(self, run: RoomRun) -> Callable[[float], float | None]:
         """The room's learned draw at a rate: each of its outdoor units at
@@ -1365,7 +1380,10 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             )
         run.control_result = control
         run.other_proposal = None
-        if run.control.rl.learned is not None:
+        # the heat filter is normally there (a room is seeded from history), so
+        # this guard is defensive: a stored policy without a model proposes
+        # nothing rather than failing the cycle
+        if run.control.rl.learned is not None and heat is not None and fig is not None:
             # the learned controller proposes from the same inputs the plan
             # sees; the proposal is recorded beside the plan and acted on by
             # nobody until the arbiter hands over (4.9) [I7]

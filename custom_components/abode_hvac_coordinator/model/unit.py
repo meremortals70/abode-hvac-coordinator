@@ -25,6 +25,7 @@ from ..const import (
     DRAW_STEP_WINDOW_S,
     DRAW_WITHOUT_LOAD_SENSOR_KW,
     LOAD_STEP_WINDOW_S,
+    METER_DRAW_SIGMAS,
     UNIT_CURVE_EFFORTS_C,
     UNIT_MIN_RATE_HOLD_MIN,
 )
@@ -376,13 +377,15 @@ class DrawLearner:
             draw = meters.draw(unit)
             # The meter has two independent jobs [D110][D120]: it says
             # whether the compressor runs, and it measures what the unit
-            # draws. Draw learning needs only a known resting level and a
-            # reading above it at one head's effort — the same rule whatever
-            # the on/off ladder concluded. A reading at the fan level has no
-            # draw to learn; a reading above it is the compressor's, and a
-            # second gate here would make the power budget depend on a
-            # decision the meter is allowed to be silent about [D110].
-            if effort is None or draw is None or draw <= 0.0:
+            # draws. Draw learning does not ask the on/off ladder, but it does
+            # ask that the reading clear the unit's own meter noise: three
+            # watts of scatter above the fan level is the fan, not a
+            # compressor, and a draw learned from it prices that unit at zero
+            # for the plan and the budget. The noise is that unit's own, from
+            # its own settled readings — a model term, not a shared watt.
+            noise = meters.noise(unit)
+            if (effort is None or draw is None or draw <= 0.0 or noise is None
+                    or draw < METER_DRAW_SIGMAS * noise):
                 continue
             self._add(unit, max(effort, 0.0), draw)
 

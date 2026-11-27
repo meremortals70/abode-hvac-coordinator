@@ -32,13 +32,14 @@ class RoomControl:
 
     @property
     def in_charge(self) -> Controller:
-        """Who is driving: the arbiter's answer where a learner exists to be
-        in charge of, and the plan and PID where none does. Not an override
-        of the saved note, and not a forced reset: with no policy there is no
-        other controller, so there is nothing to hand control to (4.9, [I7])."""
-        if self.rl.learned is None:
-            return Controller.PLAN_PID
-        return self.arbiter.in_charge
+        """Who is driving the room: the plan and PID, every cycle.
+
+        The learner proposes and is recorded, and nothing executes its choice:
+        the handover that would let it drive is not built (4.9, [I7]). So this
+        is a fact about the code, not a rule about the learner — it changes
+        here on the day a proposal is acted on, and the arbiter's recorded
+        answer takes over from `PLAN_PID` at that point."""
+        return Controller.PLAN_PID
 
     def replan(self, inputs: PlanInputs, gains: Gains) -> Plan:
         """Every 5 minutes: the plan, and the PID's gains with it."""

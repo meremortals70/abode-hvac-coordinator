@@ -10,6 +10,12 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
 
 ### Fixed
 
+- **A fan reading is not learned as a draw.** A metered unit's draw must clear
+  that unit's own scatter by three sigma, floored at the meter's one-watt
+  resolution; before, a perfectly steady 12 W fan plus a 13 W reading taught a
+  1 W draw, which then priced that unit at zero for the plan and the budget
+  ([D120]).
+
 - **A slowing inverter is not called a stop (#41, [D101]).** The house-load
   step's stop is a fall back to where the load stood stopped, within the
   house's own learned noise, not a fall of half the compressor's draw. On
@@ -24,13 +30,14 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
   [I7]).** The policy is a small linear model over named features — the
   distance from the band's centre, how far outside the band the room is, the
   price now and next hour, the outdoor temperature, the sun, the hour and the
-  mass — and its weights are fitted by `tools/train_policy.py` from the plan's
-  own choices and the costs of the actions it passed over. A fitted policy is
-  kept with its room and proposed beside the plan each time it is replanned;
-  the proposal is recorded as `other_proposal` and **acted on by nobody**:
-  the plan and PID stay in charge until the arbiter hands over on evidence.
-  There is no handover without a policy, and no policy is supplied with the
-  integration; one is fitted from that room's own model and recorded weather.
+  mass. Its weights are fitted by `tests/sim/train_history.py` from the room's
+  stored model, its own published band and the recorder's recorded weather.
+  A policy stored with a room is proposed beside the plan on each replan; the
+  proposal is recorded as `other_proposal` and **acted on by nobody**, so the
+  plan and PID drive every command. **Nothing installs a policy yet** — there
+  is no service or options key for it, and none is supplied — so in a live
+  installation the proposal is always absent. The field is reserved for the
+  handover that is not built.
 
 - **`plan.evaluate_actions` and `plan.allowed_actions`.** One chosen action can
   now be scored and given the half-hour path the PID follows, which is what a
@@ -67,6 +74,12 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
   claim is made that the learned controller has earned control.
 
 ### Changed
+
+- **`manifest.json` no longer declares a Home Assistant minimum.** hassfest
+  rejects `2026.10.4` as a value for the `homeassistant` key, and a rejected
+  manifest fails the whole validation job; `hacs.json` still carries the
+  figure HACS enforces. The key returns when a value hassfest accepts is
+  found.
 
 - **`control/plan.py`'s preparation moved into `_prepare`,** so the fixed
   model, the starting room, the prices and the allowed first actions are built

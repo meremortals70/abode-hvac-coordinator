@@ -29,16 +29,44 @@ Alpine 3.24, running as `www-data`, home `/opencode/home`.
 | git | **2.54.1** — `git push` is blocked, publish through the API |
 | **`ruff`** | installable into a temporary venv: `python3 -m venv /tmp/rv && /tmp/rv/bin/pip install "ruff==0.17.3"` |
 | **`tests/ha`** | **runs** from a temporary venv: `python3 -m venv /tmp/ha && /tmp/ha/bin/pip install "pytest-homeassistant-custom-component==0.13.375" pytest-cov` (Home Assistant 2026.10.4). Verified 24 November 2026 |
+| **`mypy --strict`** | **runs**, from the same venv: `/tmp/ha/bin/pip install "mypy==2.4.0"`, then the CI workaround below. Verified 28 November 2026: *no issues found in 40 source files* |
 | `sqlite3` | absent — the recorder database is on the HA host, not here |
 | `gh` | absent |
 | `jq`, `node`, `perl` | absent; `awk`, `sed`, `grep` (busybox) only |
 
-**So here: every suite runs.** Lint, pure, simulation and `tests/ha`, the last
-two with coverage, from the venvs above. Earlier notes said otherwise; on
-24 November 2026 a venv took `pytest-homeassistant-custom-component` and the setpoint
-tests ran in seconds, which caught two of my own tests asserting nothing. **Check
-the suite here before pushing, not in CI afterwards.** CI is still the only
-place both Home Assistant versions run, and `mypy --strict` still needs it.
+**So here: every check runs, including the types.** Lint, `mypy --strict`,
+pure, simulation and `tests/ha`, the last two with coverage. Earlier notes said
+otherwise twice — first that the HA suite could not run, then that mypy could
+not — and both were false: the HA venv ran the setpoint tests in seconds on
+24 November 2026 and caught two of my own tests asserting nothing, and mypy
+2.4.0 installed into the same venv on 28 November 2026 and passed 40 files.
+
+**Run `/verify` before pushing, not CI afterwards.** CI is still the only place
+both Home Assistant versions are exercised, and it runs `hassfest` and the
+per-module coverage gate.
+
+### The exact commands
+
+```sh
+# once per sandbox
+python3 -m venv /tmp/rv && /tmp/rv/bin/pip install "ruff==0.17.3"
+python3 -m venv /tmp/ha && /tmp/ha/bin/pip install \
+  "pytest-homeassistant-custom-component==0.13.375" pytest-cov "mypy==2.4.0"
+
+# every time
+/tmp/rv/bin/ruff check custom_components tests
+mkdir -p /tmp/mypywork && cp -r custom_components mypy.ini /tmp/mypywork/ \
+  && touch /tmp/mypywork/custom_components/__init__.py \
+  && (cd /tmp/mypywork && /tmp/ha/bin/mypy --strict --config-file mypy.ini custom_components)
+python3 -m unittest discover -s tests/pure -t .
+python3 -m unittest discover -s tests/sim -t .
+/tmp/ha/bin/python -m pytest tests/ha -q
+/tmp/ha/bin/python -m pytest tests/pure tests/ha -q \
+  --cov=custom_components/abode_hvac_coordinator --cov-branch
+```
+
+`mypy` needs the copy because `custom_components` is a namespace package; with an
+`__init__.py` added, the relative imports resolve exactly as CI's job does.
 
 Timings, so a timeout can be chosen sensibly: pure suite ~112 s, simulation
 ~490 s (three tests). Both fit comfortably in a ten-minute timeout.

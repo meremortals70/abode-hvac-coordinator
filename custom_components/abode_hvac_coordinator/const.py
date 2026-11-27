@@ -215,6 +215,10 @@ METER_KEEP_S: Final = 3 * 60.0  # [Prop]
 # spins down after a stop: only a reading taken once every head on the unit
 # has settled in off/fan-only teaches that unit's fan level [D119].
 METER_REST_SETTLE_S: Final = 30.0  # [Prop]
+# a reading may only label the meter while it is this fresh. 15 minutes is the
+# age at which a power reading is unusable at all [D030]; a label needs to be
+# about now, so it is a cycle, not a quarter of an hour [D120]
+METER_LABEL_MAX_AGE_S: Final = 60.0  # [Prop]
 # The meter's two learned distributions are evidence, not a watt gate. A
 # reading is a compressor answer only when the posterior odds pass this
 # figure; otherwise the next rung of the ladder answers [D120].
@@ -223,6 +227,12 @@ METER_MODEL_POSTERIOR_ODDS: Final = 19.0  # [Prop] 95% posterior odds
 # more certain than about five watts: a floor keeps identical fan readings
 # from becoming infinitely strong evidence [Prop].
 METER_MODEL_MIN_VAR_KW2: Final = (0.005) ** 2
+# a measured draw must clear this unit's own scatter by this many sigma. A
+# watt reading is reported to the nearest watt, so a perfectly steady fan
+# reads as zero scatter and any jitter would become the unit's draw; the
+# floor below is that resolution, and three sigma is the same basis the
+# house-load step uses [D028][Der]
+METER_DRAW_SIGMAS: Final = 3.0  # [Der]
 METER_MODEL_MIN_SAMPLES: Final = 3  # [Prop] a distribution needs three readings
 # Labelled readings are what the unit has learned, not a moving window: keep
 # a bounded set so a later correction can still see the fan level it fixes.

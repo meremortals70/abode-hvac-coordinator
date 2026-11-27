@@ -70,6 +70,13 @@ def index_from_e(t_c: float, e_hpa: float) -> float:
     return t_c + _E_COEFF * e_hpa - _OFFSET
 
 
+def dry_bulb_for_e(index: float, e_hpa: float) -> float:
+    """The dry bulb at which the index takes this value, at a vapour pressure:
+    the inverse of index_from_e, for comparing a dry-bulb reading with a band
+    that is published in comfort index (4.1)."""
+    return index - _E_COEFF * e_hpa + _OFFSET
+
+
 def comfort_index(t_c: float, rh: float) -> float:
     """The room's comfort index, HCI = T + 0.33 e - 4.00 [D010][R2][D055]."""
     return index_from_e(t_c, vapour_pressure(t_c, rh))
