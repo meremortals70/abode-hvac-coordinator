@@ -144,8 +144,12 @@ class Loads(unittest.TestCase):
                 pb.loads.add(T0 + timedelta(seconds=30 * i), 1.0 + (1.5 if b_running else 0.0), 0.0,
                              frozenset({"uB"}) if b_running else frozenset())
             now = T0 + timedelta(minutes=15)
-            rooms = [models.RoomPower("A", "uA", models.PowerManagement.ENFORCED, False, False, 3.0, 1.0),
-                     models.RoomPower("B", "uB", models.PowerManagement.ENFORCED, False, b_running, 3.0, 1.0)]
+            rooms = [models.RoomPower(room_id="A", outdoor_units=("uA",),
+                                      management=models.PowerManagement.ENFORCED, precool_on=False,
+                                      compressor_running=False, top_rate=3.0, lowest_rate=1.0),
+                     models.RoomPower(room_id="B", outdoor_units=("uB",),
+                                      management=models.PowerManagement.ENFORCED, precool_on=False,
+                                      compressor_running=b_running, top_rate=3.0, lowest_rate=1.0)]
             out = pb.evaluate(now=now, window_end=now + timedelta(hours=2),
                               house=eco.HousePower(50.0, 10.0, 1.0, None, True, True), rooms=rooms,
                               draw_for_rate={"A": linear, "B": linear},
@@ -219,7 +223,9 @@ HOUSE = eco.HousePower(50.0, 10.0, 1.0, None, True, True)
 
 def room(rid: str = "r1", unit: str = "ou1", mgmt: Any = PM.ENFORCED, precool: bool = False,
          running: bool = True, lowest: float = 1.0) -> Any:
-    return models.RoomPower(rid, unit, mgmt, precool, running, 6.0, lowest)
+    return models.RoomPower(room_id=rid, outdoor_units=(unit,), management=mgmt,
+                            precool_on=precool, compressor_running=running,
+                            top_rate=6.0, lowest_rate=lowest)
 
 
 def linear(rate: float) -> float:
@@ -262,7 +268,9 @@ class Budget(unittest.TestCase):
             house = eco.HousePower(e_avail_pct, 10.0, 2.0, None, True, True)
             b = eco.PowerBudget()
             b.loads.add(now - timedelta(minutes=1), 1.0, 0.0, frozenset())  # rest of the house 1 kW
-            r = models.RoomPower("r1", "u1", models.PowerManagement.ENFORCED, False, False, 6.0, 1.0)
+            r = models.RoomPower(room_id="r1", outdoor_units=("u1",),
+                                 management=models.PowerManagement.ENFORCED, precool_on=False,
+                                 compressor_running=False, top_rate=6.0, lowest_rate=1.0)
             out = b.evaluate(now=now, window_end=end, house=house, rooms=[r], draw_for_rate={"r1": linear},
                              running_draw={}, solar_slices=hours, worst_clear_sky=1.0)
             # the battery alone carries the 1.5 h left: E / 1.5 - 1 kW, never below 0
@@ -327,6 +335,55 @@ class Budget(unittest.TestCase):
         self.assertAlmostEqual(out["r1"][2], 0.5)  # P* = 4 kWh / 2 h - (2.0 - 1.0) = 1.0, less r2's 0.5
         unknown = self.go(b, T0, rooms[:1], running={("ou1", "r1"): 0.5, ("ou1", "r2"): None})
         self.assertIn("not yet measured", unknown["r1"][3])  # one room's draw unknown: the unit's is too
+
+    def test_a_room_spanning_two_units_has_both_excluded_from_the_rest(self) -> None:
+        """The room's second unit must not be left in the base load and then
+        charged again in the room's draw [D020][D067][D097]."""
+        b = eco.PowerBudget()
+        for i in range(31):
+            b.loads.add(T0 - timedelta(seconds=30 * (30 - i)), 2.0, 0.0, frozenset({"u1", "u2"}))
+        rooms = [models.RoomPower(room_id="R", outdoor_units=("u1", "u2"),
+                                  management=PM.ENFORCED, precool_on=False, compressor_running=True,
+                                  top_rate=6.0, lowest_rate=0.5)]
+        out = b.evaluate(now=T0, window_end=T0 + 2 * H, house=HOUSE, rooms=rooms,
+                         draw_for_rate={"R": linear},
+                         running_draw={("u1", "R"): 0.5, ("u2", "R"): 0.5},
+                         solar_slices=None, worst_clear_sky=1.0)["R"]
+        self.assertAlmostEqual(out[2], 1.0)  # 2.0 - 0.5 - 0.5; 4 kWh / 2 h - 1.0
+        self.assertAlmostEqual(out[0], 2.8)
+
+    def test_a_room_does_not_charge_its_own_second_unit_as_an_enforced_unit(self) -> None:
+        """A unit shared with another enforced room is sharing, not an
+        unrelated enforced unit, for a room spanning both units [D097]."""
+        b = eco.PowerBudget()
+        b.loads.add(T0 - timedelta(minutes=1), 1.0, 0.0, frozenset())
+        r = models.RoomPower(room_id="R", outdoor_units=("uA", "uB"),
+                             management=PM.ENFORCED, precool_on=False, compressor_running=True,
+                             top_rate=6.0, lowest_rate=0.5)
+        other = models.RoomPower(room_id="B", outdoor_units=("uB",),
+                                 management=PM.ENFORCED, precool_on=False, compressor_running=True,
+                                 top_rate=6.0, lowest_rate=0.5)
+        out = b.evaluate(now=T0, window_end=T0 + 2 * H, house=HOUSE, rooms=[r, other],
+                         draw_for_rate={"R": linear, "B": linear},
+                         running_draw={("uA", "R"): 0.2, ("uB", "R"): 0.3, ("uB", "B"): 0.5},
+                         solar_slices=None, worst_clear_sky=1.0)
+        self.assertAlmostEqual(out["R"][2], 0.5)  # 1.0 less B's 0.5, not less R's own 0.3 as well
+        self.assertAlmostEqual(out["B"][2], 0.5)  # unchanged: uA's 0.2 and R's 0.3 on uB
+
+    def test_a_stopped_second_unit_leaves_the_rest_unmeasured(self) -> None:
+        """A unit that ran through the window but is stopped now has no draw
+        now, so L cannot be measured and no ceiling is given [D044][D117]."""
+        b = eco.PowerBudget()
+        for i in range(31):
+            b.loads.add(T0 - timedelta(seconds=30 * (30 - i)), 2.0, 0.0, frozenset({"u1", "u2"}))
+        rooms = [models.RoomPower(room_id="R", outdoor_units=("u1", "u2"),
+                                  management=PM.ENFORCED, precool_on=False, compressor_running=True,
+                                  top_rate=6.0, lowest_rate=0.5)]
+        out = b.evaluate(now=T0, window_end=T0 + 2 * H, house=HOUSE, rooms=rooms,
+                         draw_for_rate={"R": linear},
+                         running_draw={("u1", "R"): 0.5},
+                         solar_slices=None, worst_clear_sky=1.0)["R"]
+        self.assertEqual(out[3], "no limit: the rest of the house is not yet measured")
 
     def test_drops_at_once_rises_after_ten_minutes_with_margin(self) -> None:
         b = self.budget()

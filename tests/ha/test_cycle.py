@@ -836,8 +836,9 @@ def test_the_power_budget_works_on_the_curve_of_the_way_the_room_runs() -> None:
     def at(rate: float) -> float:
         return 0.4 * effort_for_rate(fig, rate) + 0.2
 
-    room = RoomPower("r", "u", PowerManagement.ENFORCED, False, True, top_rate(fig, -1),
-                     UnitModel().lowest_rate(fig, -1))
+    room = RoomPower(room_id="r", outdoor_units=("u",), management=PowerManagement.ENFORCED,
+                     precool_on=False, compressor_running=True, top_rate=top_rate(fig, -1),
+                     lowest_rate=UnitModel().lowest_rate(fig, -1))
     ceiling, _off, _a, _why = PowerBudget()._ceiling(room, 1.0, _in_direction(at, -1), dt_util.utcnow(), 5.0, None)
     assert ceiling is not None and abs(ceiling - curve_values(fig.heat_steps)[3]) < 1e-9  # 4 C/h of heating fits 1 kW
 
@@ -856,6 +857,25 @@ def test_the_power_budget_works_on_the_curve_of_the_way_the_room_runs() -> None:
     assert _budget_direction(Run(StepKind.REST, 19.0)) == -1  # type: ignore[arg-type]
     assert _budget_direction(Run(StepKind.REST, 27.0)) == 1  # type: ignore[arg-type]
     assert _budget_direction(Run(None, None)) == 1  # type: ignore[arg-type]
+
+
+def test_a_room_with_two_outdoor_units_hands_both_to_the_budget() -> None:
+    """The coordinator must pass every head's outdoor unit to the power
+    budget, not just the first: a room spanning two units is budgeted on one
+    ceiling, charged across both [D020][D097]."""
+    from custom_components.abode_hvac_coordinator.coordinator import _room_power
+    from custom_components.abode_hvac_coordinator.models import PowerManagement
+
+    run = SimpleNamespace(
+        snapshot=SimpleNamespace(heads=()),
+        comfort_result=SimpleNamespace(precool_on=False, room_index=None, points=()),
+        model=SimpleNamespace(heat=None),
+        control=SimpleNamespace(plan=None),
+        config=SimpleNamespace(room_id="R", power_management=PowerManagement.ENFORCED),
+        outdoor_units=("u1", "u2"),
+    )
+    power, _draw = _room_power(run, lambda rate: 0.5)  # type: ignore[arg-type]
+    assert power.outdoor_units == ("u1", "u2")
 
 
 async def test_an_enforced_ceiling_reaches_the_pid_and_the_plan_in_the_cycle(

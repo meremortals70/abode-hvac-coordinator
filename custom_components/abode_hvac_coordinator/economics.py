@@ -372,12 +372,12 @@ class PowerBudget:
         """Every cycle, once for the whole house: each room's ceiling, a
         turn-off request (enforced only), its allowance, and the reason.
 
-        draw_for_rate maps each room to its outdoor unit's learned draw at
-        a rate of that room; running_draw maps (outdoor unit, room) to that
-        room's learned draw on that unit now, for every room running. An
+        draw_for_rate maps each room to the summed learned draw of all its
+        outdoor units at a rate of that room; running_draw maps (unit, room)
+        to that room's learned draw on that unit now, for every room running. An
         outdoor unit shared by rooms is one draw on the battery: a room's
         allowance is what is left after the other enforced outdoor units
-        and the other rooms on its own unit, whatever their setting. A
+        and the other rooms on any of its own units, whatever their setting. A
         ceiling is given whatever the room's setting; RoomEconomics applies
         it only where ENFORCED [D041][D097].
         """
@@ -412,7 +412,12 @@ class PowerBudget:
         headroom = house.battery_size_kwh * (1.0 - house.battery_charge_pct / 100.0)
         hours_left = (window_end - now).total_seconds() / 3600.0
         in_window = window_slices(solar_slices, now, window_end) if solar_slices else []
-        enforced_units = {r.outdoor_unit for r in managed if r.management is PowerManagement.ENFORCED}
+        # [D117] an enforced room spans every unit its heads name, so every
+        # one of them is an enforced unit for the other rooms' allowances
+        enforced_units = {
+            u for r in managed if r.management is PowerManagement.ENFORCED
+            for u in r.outdoor_units
+        }
         unit_draw: dict[str, float] = {}
         unit_known: dict[str, bool] = {}
         for (u, _rid), d in running_draw.items():
@@ -426,7 +431,9 @@ class PowerBudget:
                 out[room.room_id] = (None, False, None, "precool is not rationed")  # [D033]
                 continue
             known_draw = {u: (d if unit_known.get(u) else None) for u, d in unit_draw.items()}
-            rest = self.loads.rest_of_house(enforced_units | {room.outdoor_unit}, known_draw)
+            # [D117] none of this room's units may sit in the base load: its
+            # draw on all of them comes off the allowance below instead
+            rest = self.loads.rest_of_house(enforced_units | set(room.outdoor_units), known_draw)
             if rest is None:
                 # the reserve still holds while the rest of the house is
                 # unmeasured: an Enforced room running is turned off there
@@ -456,11 +463,18 @@ class PowerBudget:
                     hours_left=hours_left,
                     rated_kw=house.rated_discharge_kw,
                 )
-            others = sum(d for u, d in unit_draw.items() if u != room.outdoor_unit and u in enforced_units)
-            sharing = sum(
-                d or 0.0 for (u, rid), d in running_draw.items() if u == room.outdoor_unit and rid != room.room_id
+            # [D117] the room's own units are not "others": their draw is
+            # compared with the allowance as the room's own. Other rooms on
+            # any of them are sharing, whatever their power management.
+            others = sum(
+                d for u, d in unit_draw.items()
+                if u in enforced_units and u not in room.outdoor_units
             )
-            allowance = p_star - others - sharing  # [I10][Der][D097]
+            sharing = sum(
+                d or 0.0 for (u, rid), d in running_draw.items()
+                if u in room.outdoor_units and rid != room.room_id
+            )
+            allowance = p_star - others - sharing  # [I10][Der][D097][D117]
             self.last_allowance = p_star
             out[room.room_id] = self._ceiling(room, allowance, draw_for_rate.get(room.room_id), now, e_avail, plant)
         self.last_reason = "a no-grid-import window is in force"

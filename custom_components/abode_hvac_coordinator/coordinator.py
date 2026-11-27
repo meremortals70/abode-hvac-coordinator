@@ -443,7 +443,7 @@ def _room_power(run: RoomRun, draw: Callable[[float], float | None]) -> tuple[Ro
     d = _budget_direction(run)
     power = RoomPower(
         room_id=run.config.room_id,
-        outdoor_unit=run.outdoor_units[0],
+        outdoor_units=run.outdoor_units,
         management=run.config.power_management,
         precool_on=run.comfort_result.precool_on,
         compressor_running=any(seen_running(h) for h in run.snapshot.heads),

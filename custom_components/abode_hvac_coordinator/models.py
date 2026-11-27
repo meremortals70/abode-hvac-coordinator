@@ -454,7 +454,8 @@ class RoomPower:
     """A room's part in the house's power budget this cycle."""
 
     room_id: str
-    outdoor_unit: str
+    # [D020][D117] a room can span several units; one ceiling covers them all
+    outdoor_units: tuple[str, ...]
     management: PowerManagement
     precool_on: bool
     compressor_running: bool

@@ -397,10 +397,10 @@ Each value is held at least 10 minutes, whichever pair the wanted setpoint has m
 
 **The power budget** [D037][D039][D041][D042][D044][D061][D062][D063][D067]. During a no-grid-import window running to t\_end, the budget works out the steady draw P\* the house's air conditioning may have without importing [I10].
 
-- **Rest of the house, L:** the house load averaged over 15 minutes, measured while neither the outdoor unit in question nor any other enforced outdoor unit was running, because those are taken off the allowance after and must not be counted twice [D067][I10]. Where none of the 15 minutes had them all stopped, each minute's load less the learned draws of those running then [D067].
+- **Rest of the house, L:** the house load averaged over 15 minutes, measured while none of the room's own outdoor units nor any other enforced outdoor unit was running, because those are taken off the allowance after and must not be counted twice [D067][D117][I10]. Where none of the 15 minutes had them all stopped, each minute's load less the learned draws of those running then [D067].
 - **What must be configured:** battery charge, battery size, reserve margin, solar and house load; otherwise nothing is throttled [D044][Set]. The rated discharge is optional [D042].
 - **Battery energy available:** E\_avail = SoC/100 × capacity − reserve margin, so the battery is never drawn below the reserve the user configured [D061][Set].
-- **With a solar forecast** [D061]: the window, from now to its end, is walked in forecast slices j (a forecast hour partly inside counts for its part inside; time the forecast does not cover counts as no solar), starting from E₀ = max(E\_avail, 0). Each slice adds forecast solar and removes the house and the outdoor unit's steady draw P. The battery can never hold more than it has room for [D061]:
+- **With a solar forecast** [D061]: the window, from now to its end, is walked in forecast slices j (a forecast hour partly inside counts for its part inside; time the forecast does not cover counts as no solar), starting from E₀ = max(E\_avail, 0). Each slice adds forecast solar and removes the house and the room's steady draw P across its units [D117]. The battery can never hold more than it has room for [D061]:
 
 ```latex
 E_{j+1} = \min\bigl(E_0 + \text{headroom},\; E_j + PV_j - (L + P)\,\Delta_j\bigr), \qquad P^* = \max\{P \le P_{plant} : E_j \ge 0\;\forall j\}
@@ -421,7 +421,7 @@ P^* = \text{credit} + \max\!\left(0,\; \min\!\left(\frac{\max(E_{avail},0)}{t_{e
 
 **The ceiling** [D037][D041][D062][D063][D067]:
 
-- **Its measure:** the highest rate whose learned draw fits within the outdoor unit's allowance: U\_ceil = max{U : draw(U) ≤ allowance}, the allowance being set below [D037][Prop]. It is found on the curve of the way the room runs: heating while the plan heats, cooling while it cools or dries, and while it rests the way the room must go to reach its band's centre [D028]. In an enforced room no plan may run above it (4.4), nor the PID ask above it (4.5); a changed ceiling is planned under at once. Turned into the other direction's rate for the same power, it holds a plan that turns the other way to the same allowance [D028].
+- **Its measure:** the highest rate whose learned draw across the room's units fits within the room's allowance [D117]: U\_ceil = max{U : draw(U) ≤ allowance}, the allowance being set below [D037][Prop]. It is found on the curve of the way the room runs: heating while the plan heats, cooling while it cools or dries, and while it rests the way the room must go to reach its band's centre [D028]. In an enforced room no plan may run above it (4.4), nor the PID ask above it (4.5); a changed ceiling is planned under at once. Turned into the other direction's rate for the same power, it holds a plan that turns the other way to the same allowance [D028].
 - **How it moves:** it drops at once. It rises only after it has stood 10 minutes, and only as far as the allowance clears the higher draw by 0.3 kW [D062]. A cycle with a figure missing sets no limit [D044] but keeps the ceiling's memory, so it still rises only after its 10 minutes when the figures return [D062].
 - **Guidance** shows the ceiling and never applies it [D041]. Enforced applies it [D041].
 - **When even the lowest rate cannot last to t\_end:** the room keeps cooling, with its ceiling at its lowest rate U\_min, so the battery lasts as long as it can [D063][D067][Set].
@@ -432,8 +432,8 @@ P^* = \text{credit} + \max\!\left(0,\; \min\!\left(\frac{\max(E_{avail},0)}{t_{e
 
 **The whole house shares the allowance** [I10]:
 
-1. **Several enforced rooms at once.** P\* is the house's allowance, not each room's. The house decides once per cycle and informs each room [I10]. Each enforced outdoor unit is allowed P\* less the learned draw of the other enforced outdoor units now running, so the total cannot exceed P\* [Der].
-2. **Rooms on one outdoor unit.** A multi-head unit is one draw on the battery [I10]. Each room's draw now on the unit is its learned draw at the mean effort of its own running heads, and the unit's draw is the sum over its rooms. A room's allowance is P\* less the other enforced outdoor units now running and less the other rooms now running on its own unit, whatever their power management, because the rest of the house is measured while the room's own unit and every other enforced one are stopped, and so does not hold them [D097][Der]. A head in a running mode whose compressor is unknown counts as running here, so its draw is not counted as the rest of the house [D028]. A room is charged on its scorecard for its own share, not the whole unit's [D097].
+1. **Several enforced rooms at once.** P\* is the house's allowance, not each room's. The house decides once per cycle and informs each room [I10]. Each enforced room is allowed P\* less the draws charged to it: the other enforced units it does not own, and the other rooms on any of its own units [D097][D117][Der]. The total cannot exceed P\*.
+2. **Rooms on one or more outdoor units.** A multi-head unit is one draw on the battery [I10]. Each room's draw now on a unit is its learned draw at the mean effort of its own running heads on that unit, and a unit's draw is the sum over its rooms. A room spanning several units has one ceiling, priced on the sum of its draws across them; all of its units are its own to the budget [D117]. Its allowance is P\* less the enforced outdoor units now running that it does not own, and less the other rooms now running on any of its own units, whatever their power management, because the rest of the house is measured while all the room's own units and every other enforced one are stopped, and so does not hold them [D097][D117][Der]. A head in a running mode whose compressor is unknown counts as running here, so its draw is not counted as the rest of the house [D028]. A room is charged on its scorecard for its own share, not the whole unit's [D097].
 
 **One gap in the budget's mathematics** [Der]:
 
@@ -1098,11 +1098,13 @@ window is in force:                                                [I10]
      not configured, or is MISSING
       no ceiling for anyone; RECORD which; stop               [D044][Set]
   (rated discharge is optional; without it there is no plant limit) [D042]
-  FOR EACH outdoor unit with a room whose power management is not OFF:
-                                                             [D041][I10]
-      L = house load averaged over 15 minutes, measured while the room's
-          own outdoor unit and every other enforced one were stopped; one running since start-up:
-          house load less its estimated draw, every room on it   [D067][D097]
+  FOR EACH room whose power management is not OFF:                  [D041][I10]
+      its outdoor units = every head's named unit, or own:<climate>
+          where none is named, without repeats                      [D020][D117]
+      L = house load averaged over 15 minutes, measured while all the
+          room's own outdoor units and every other enforced one
+          were stopped; one running since start-up: house load
+          less the estimated draws of every room on them        [D067][D097][D117]
       available = charge / 100 x size - reserve margin                [Set]
       IF a solar forecast can be read:                                 [D061]
           plant = rated discharge + solar now - L, not below 0
@@ -1120,16 +1122,16 @@ window is in force:                                                [I10]
           P* = credit + the larger of 0 and the smaller of
                (available, not below 0) / hours left - L_net
                and rated discharge - L_net (when configured)       [D042]
-      each room's draw now on a unit = its learned draw at the mean
-          effort of its own running heads; a unit's = the sum over its
-          rooms, unknown if any of theirs is                   [D028][D097]
-      FOR EACH room on this outdoor unit:
-          allowance = P* less the draw now of every other ENFORCED
-                      outdoor unit running, less the draw now of every
-                      other room on this outdoor unit, whatever its
-                      power management                    [I10][Der][D097]
-          its ceiling = the highest rate whose learned draw is
-                        <= allowance                            [I10][Prop]
+      the room's draw now = the sum over its outdoor units of its
+          learned draw at the mean effort of its own running heads
+          on that unit, unknown if any is                    [D028][D097][D117]
+      allowance = P* less the draw now of every other ENFORCED
+                  outdoor unit running that this room does not own,
+                  less the draw now of every other room on any of
+                  this room's units, whatever its power management
+                                                    [I10][Der][D097][D117]
+      its ceiling = the highest rate whose summed learned draw is
+                    <= allowance                            [I10][Prop][D117]
       the ceiling drops at once; it rises only after it has stood
       10 minutes, and only to a rate whose draw the allowance clears by
       0.3 kW                                                          [D062]
@@ -1139,9 +1141,9 @@ window is in force:                                                [I10]
           IF even the lowest rate does not last to the window's end
               ceiling = the lowest rate: cool until the battery cannot
                                                            [D063][D067][Set]
-          IF the unit's draw is not yet learned
+          IF the room's draw on any of its units is not yet learned
               no ceiling, until the battery is down to its reserve or the
-              window ends: running is how the draw is learned  [D044][D063]
+              window ends: running is how the draw is learned [D044][D063][D117]
           IF the battery is down to its reserve, or cannot supply the
              lowest rate's draw (plant)
               ask Limits to turn a running unit off; a resting room is
