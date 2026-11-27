@@ -13,7 +13,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
+from ..const import FILTER_GATE_NIS
 from ..models import ModelAnswers, Snapshot
+from ..observe import UnitMeters
 from .filter import FilterStep, HeatFilter, MinuteSample, minute_sample
 from .forecast import ForecastInput, drift_now, forecast, replay
 from .humidity import HumidityFilter, MoistureMinute, in_rebound, room_e
@@ -22,6 +24,18 @@ from .trust import Trust
 from .unit import UnitModel, curve_efforts, rate_for_effort, top_rate
 
 _FIGURE_NAMES = ("a", "b", "c", "k", "s", "m")
+
+
+@dataclass(frozen=True, slots=True)
+class _MeterMinute:
+    """One meter reading behind a five-minute model step [D120]."""
+
+    time: datetime
+    unit: str
+    kw: float
+    running: bool
+    meter_used: bool
+    direction: int
 
 
 @dataclass(slots=True)
@@ -36,6 +50,7 @@ class RoomModel:
     last_humidity_reason: str | None = None
     _moisture: list[MoistureMinute] = field(default_factory=list)
     _moisture_trusted: bool = True
+    _meter_minutes: list[_MeterMinute] = field(default_factory=list)
     _last_minute: MinuteSample | None = None
     _hourly_z: deque[tuple[datetime, list[float]]] = field(default_factory=lambda: deque(maxlen=7))
 
@@ -63,6 +78,11 @@ class RoomModel:
                 self.unit.observe_rate(sample.compressor_running and sample.compressor_known, steady,
                                        self.unit.lowest_rate(fig, sample.direction))
         self._moisture_minute(sample)
+        for unit, kw in sample.meter:
+            self._meter_minutes.append(
+                _MeterMinute(sample.time, unit, kw, sample.compressor_running, sample.meter_used,
+                             sample.direction or sample.mode_direction)
+            )
         self._last_minute = sample
         return sample
 
@@ -91,18 +111,50 @@ class RoomModel:
             )
         )
 
-    def five_minutes(self, now: datetime) -> FilterStep | None:
-        """Every 5 minutes: both filters predict and correct."""
+    def five_minutes(self, now: datetime, meters: UnitMeters | None = None) -> FilterStep | None:
+        """Every 5 minutes: both filters predict and correct.
+
+        `meters` is the house's learned meter model. Where the meter answered
+        the compressor question and the room came out outside the model's own
+        uncertainty in the direction that answer predicted, that reading is
+        an observation that the meter was wrong: it moves to the other
+        distribution and the next steps learn from it [D120]."""
         result = self.heat.five_minutes(now) if self.heat is not None else None
         if result is not None:
             self.last_step = result
+            if meters is not None:
+                self._correct_meter(result, meters)
         if self.humidity is not None:
             last = self._last_minute
             e = room_e(last.reading, last.reading_rh) if last is not None else None
             self.last_humidity_reason = self.humidity.five_minutes(self._moisture[-5:], e, self._moisture_trusted)
         self._moisture = []
         self._moisture_trusted = True
+        self._meter_minutes = []
         return result
+
+    def _correct_meter(self, step: FilterStep, meters: UnitMeters) -> None:
+        """Use the heat filter's own surprise to correct the meter model.
+
+        Only a step the filter could learn from, whose compressor state came
+        from the meter and whose surprise was outside what it expected, says
+        anything about the meter. A smaller miss is the room's own movement
+        and teaches the meter nothing [D120]."""
+        if (not step.corrected or not step.compressor_known or step.innovation is None
+                or step.normalized_innovation is None or step.normalized_innovation < FILTER_GATE_NIS):
+            return
+        nu = step.innovation
+        for minute in self._meter_minutes:
+            if not minute.meter_used or minute.direction == 0:
+                continue
+            if minute.running:
+                wrong = (minute.direction > 0 and nu > 0.0) or (minute.direction < 0 and nu < 0.0)
+                if wrong:
+                    meters.correct(minute.time, minute.unit, minute.kw, running=False)
+            else:
+                wrong = (minute.direction > 0 and nu < 0.0) or (minute.direction < 0 and nu > 0.0)
+                if wrong:
+                    meters.correct(minute.time, minute.unit, minute.kw, running=True)
 
     def hour(self, now: datetime, room_now: float | None, rest_inputs: Sequence[ForecastInput], e_now: float) -> None:
         """Every hour: the trust check."""

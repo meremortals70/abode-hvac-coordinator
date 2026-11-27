@@ -20,7 +20,13 @@ from datetime import datetime, timedelta, tzinfo
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from .const import CHOICE_SAVE_S, LEARNED_SAVE_S, STORAGE_KEY, STORAGE_VERSION
+from .const import (
+    CHOICE_SAVE_S,
+    LEARNED_SAVE_S,
+    METER_KEEP_S,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
 from .control.arbiter import Arbiter
 from .model import RoomModel
 from .model.filter import HeatFilter
@@ -37,7 +43,7 @@ from .models import (
     RoomChoices,
     RoomConfig,
 )
-from .observe import LoadHistory, RoomObserver
+from .observe import LoadHistory, RoomObserver, UnitMeters, power_kw
 from .sun import SolarReference
 
 if TYPE_CHECKING:
@@ -221,12 +227,13 @@ class HouseState:
     draw: DrawLearner = field(default_factory=DrawLearner)
     grid: dict[str, Any] = field(default_factory=dict)
     solar: SolarReference = field(default_factory=SolarReference)
+    meters: UnitMeters = field(default_factory=UnitMeters)
 
 
 def to_data(rooms: Mapping[str, RoomState], house: HouseState) -> dict[str, Any]:
     """The whole stored file's data."""
     return {"rooms": {rid: room_to_dict(s) for rid, s in rooms.items()}, "draw": house.draw.as_dict(),
-            "grid": dict(house.grid), "solar": house.solar.as_dict()}
+            "meters": house.meters.as_dict(), "grid": dict(house.grid), "solar": house.solar.as_dict()}
 
 
 def from_data(data: Mapping[str, Any] | None, *, has_load_sensor: bool) -> tuple[dict[str, RoomState], HouseState]:
@@ -246,7 +253,10 @@ def from_data(data: Mapping[str, Any] | None, *, has_load_sensor: bool) -> tuple
     grid_raw = data.get("grid")
     solar_raw = data.get("solar")
     solar = SolarReference.from_dict(solar_raw) if isinstance(solar_raw, Mapping) else SolarReference()
-    return rooms, HouseState(draw, dict(grid_raw) if isinstance(grid_raw, Mapping) else {}, solar)
+    meters_raw = data.get("meters")
+    meters = UnitMeters.from_dict(meters_raw if isinstance(meters_raw, Mapping) else None)
+    return rooms, HouseState(draw=draw, meters=meters,
+                             grid=dict(grid_raw) if isinstance(grid_raw, Mapping) else {}, solar=solar)
 
 
 def migrate(old_major: int, old_minor: int, data: Mapping[str, Any]) -> dict[str, Any]:
@@ -270,7 +280,9 @@ def seed_entities(room: RoomConfig, house: HouseConfig) -> tuple[str, ...]:
     sun on the glass."""
     ids: list[str | None] = [room.temperature_sensor, room.humidity_sensor, room.sun_sensor, *room.blinds]
     for h in room.heads:
-        ids += [h.climate, h.frequency_sensor]
+        # the unit's own meter is part of what the model learns from, so its
+        # history is replayed too [D120]
+        ids += [h.climate, h.frequency_sensor, h.unit_power]
     ids += [house.outdoor_temperature, house.outdoor_humidity, house.outdoor_wind, house.solar_power,
             house.house_load, house.weather]
     return tuple(dict.fromkeys(i for i in ids if i))
@@ -278,10 +290,11 @@ def seed_entities(room: RoomConfig, house: HouseConfig) -> tuple[str, ...]:
 
 @dataclass(frozen=True, slots=True)
 class SeedResult:
-    """How much history was replayed [D006]."""
+    """How much history was replayed, and the meter model it taught [D006]."""
 
     days: float
     corrections: int
+    meters: UnitMeters = field(default_factory=UnitMeters)
 
 
 _WEATHER_NOW = ("temperature", "humidity", "wind_speed", "cloud_coverage", "uv_index")
@@ -323,6 +336,9 @@ def replay(
     tz: tzinfo,
     location: tuple[float, float] | None,
     system_temperature_unit: str,
+    meters: UnitMeters | None = None,
+    unit_meters: Mapping[str, str] | None = None,
+    draw_kw: Mapping[str, float] | None = None,
     stop: Callable[[], bool] = lambda: False,
 ) -> SeedResult:
     """Run the room's filters over its history, minute by minute in time
@@ -335,6 +351,7 @@ def replay(
     events = sorted((s for h in histories.values() for s in h), key=_written)
     written = [_written(s) for s in events]
     observer = RoomObserver(room)
+    meters = meters if meters is not None else UnitMeters()
     states: dict[str, RawState] = {}
     before = model.heat.corrections if model.heat is not None else 0
     t = start
@@ -347,11 +364,18 @@ def replay(
         if states:
             weather = states.get(house.weather) if house.weather else None
             t_unit, w_unit = _weather_units(weather)
+            # the meter's own history is replayed as a reading, then read by
+            # the same observer as the live path: the head's mode labels its
+            # fan level and a frequency or hvac_action labels its draw [D120]
+            for unit, entity in (unit_meters or {}).items():
+                st = states.get(entity)
+                if st is not None and (t - _written(st)).total_seconds() <= METER_KEEP_S:
+                    meters.add(t, unit, power_kw(st.state, st.attributes.get("unit_of_measurement")))
             snap = observer.build(
                 house=house, states=states, now=t, choices=RoomChoices(), location=location,
                 forecast=_weather_hour(weather, t),
                 forecast_temperature_unit=t_unit, forecast_wind_unit=w_unit, tariff=(), load_history=LoadHistory(),
-                commands={}, draw_kw={},
+                commands={}, draw_kw=dict(draw_kw or {}), unit_meters=unit_meters, meter_history=meters,
                 system_temperature_unit=system_temperature_unit,
             )
             local = t.astimezone(tz)
@@ -362,11 +386,11 @@ def replay(
             if first is None and model.heat is not None:
                 first = t
             if t.minute % 5 == 0:
-                model.five_minutes(t)
+                model.five_minutes(t, meters=meters)
         t += MINUTE
     after = model.heat.corrections if model.heat is not None else 0
     days = (min(t, end) - first).total_seconds() / 86400.0 if first is not None else 0.0
-    return SeedResult(max(days, 0.0), after - before)
+    return SeedResult(max(days, 0.0), after - before, meters)
 
 
 # --------------------------------------------------------------------------

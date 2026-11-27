@@ -689,7 +689,7 @@ async def test_the_guard_is_told_how_far_each_room_is_from_its_band(
 ) -> None:
     """Each room's distance outside its band, and from its centre, reaches
     the guard, which serves the furthest room first on a shared outdoor
-    unit (decision of 6 November 2026)."""
+    unit [D118]."""
     set_house_states(hass)
     entry = await setup_entry(hass)
     coordinator = entry.runtime_data.coordinator
@@ -767,13 +767,16 @@ async def test_seeding_a_room_that_has_learned_starts_from_the_beginning(
     entry = await setup_entry(hass)
     coordinator = entry.runtime_data.coordinator
     run = coordinator.rooms[ROOM_ID]
+    from custom_components.abode_hvac_coordinator.memory import SeedResult
+    from custom_components.abode_hvac_coordinator.observe import UnitMeters
+
     live = run.state.model
     given: list[Any] = []
 
     def replay(model: Any, *args: Any) -> Any:
         given.append(model)
         model.heat = live.heat  # the replay learned something
-        return type("Result", (), {"days": 1.0, "corrections": 3})()
+        return SeedResult(days=1.0, corrections=3, meters=UnitMeters())
 
     with patch.object(coordinator, "_replay", replay):
         await coordinator.async_seed(ROOM_ID)
@@ -781,7 +784,7 @@ async def test_seeding_a_room_that_has_learned_starts_from_the_beginning(
     assert run.state.model is given[0]
 
     def teaches_nothing(model: Any, *args: Any) -> Any:
-        return type("Result", (), {"days": 0.0, "corrections": 0})()
+        return SeedResult(days=0.0, corrections=0, meters=UnitMeters())
 
     with patch.object(coordinator, "_replay", teaches_nothing):
         await coordinator.async_seed(ROOM_ID)
@@ -789,7 +792,7 @@ async def test_seeding_a_room_that_has_learned_starts_from_the_beginning(
 
     def filter_but_no_corrections(model: Any, *args: Any) -> Any:
         model.heat = live.heat  # a filter was started from a reading, and never corrected
-        return type("Result", (), {"days": 1.0, "corrections": 0})()
+        return SeedResult(days=1.0, corrections=0, meters=UnitMeters())
 
     with patch.object(coordinator, "_replay", filter_but_no_corrections):
         await coordinator.async_seed(ROOM_ID)

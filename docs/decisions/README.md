@@ -101,7 +101,7 @@ One file per rule of Appendix A of the design specification. A number no longer 
 | [D094](D094.md) | Superseded |
 | [D095](D095.md) | The unit's own reading is what its thermostat acts on, and the unit's effort is measured against it |
 | [D096](D096.md) | The power trace says "no limit" where none binds |
-| [D097](D097.md) | Rooms on one outdoor unit are one draw on the battery: each room's allowance is less what the other rooms on its unit draw now, whatever their setting |
+| [D097](D097.md) | Rooms on one outdoor unit are one draw on the battery: each room's allowance is less what the other rooms on its unit draw now, whatever their setting. Superseded in part by [D117](D117.md) for rooms on several units |
 | [D098](D098.md) | An edit keeps what each of the room's modules remembers between cycles, and makes the room's entities again from the new settings |
 | [D099](D099.md) | The forecast's value for the hour now stands in for a missing or too-old outdoor temperature or humidity, and the model learns from it |
 | [D100](D100.md) | The unit's lowest steady rate is learned only from a 30-minute run held at or below the lowest rate offered then |
@@ -120,3 +120,6 @@ One file per rule of Appendix A of the design specification. A number no longer 
 | [D114](D114.md) | The plan expects the room's own hours: a share per hour of the day, learned from the room's occupancy, instead of taking the room as it is now over the whole horizon |
 | [D116](D116.md) | A cool-to-dry change prices the coil's moisture rebound as well as the start, for this device's units; dry to cool is not assumed to stop the compressor |
 | [D117](D117.md) | A room spanning several outdoor units gets one ceiling priced across all of them: all are its own in the budget, and other rooms on any of them are sharing |
+| [D118](D118.md) | One compressor cannot run two ways; where its rooms want opposite ways the one furthest outside its band, then from its centre, keeps it — a documented allocation, not a traded price |
+| [D119](D119.md) | A metered outdoor unit learns where its own compressor stops from its own fan-only readings and its own scatter; the band framing of its answer is superseded in part by D120 |
+| [D120](D120.md) | A meter feeds the model, not a rule: seeded distributions answer with posterior odds, the room's own prediction error says when they were wrong, and the correction stays in what is learned |

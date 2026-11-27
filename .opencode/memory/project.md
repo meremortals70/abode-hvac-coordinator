@@ -8,6 +8,38 @@ Maintain and extend the Abode HVAC Coordinator Home Assistant custom integration
 
 ## Active work
 
+- **27 Nov 2026 — the meter feeds the model, not a watt rule [D120], built,
+  unchecked in the house.** The user rejected D119's learned band outright:
+  "it is not a fucking rule it is feeding the model and being able to correct
+  the model when it has not performed". D120 replaces a fall-into-the-band stop
+  with model information. `UnitMeters` keeps two learned distributions per
+  unit — stopped from readings its heads label off/fan-only, running from
+  readings a frequency sensor or `hvac_action` labels, seeded from that unit's
+  learned draw (25% scatter) when it has no running labels. `believe()` weighs
+  a reading against both as a log-likelihood ratio and stays silent unless the
+  odds are decisive (19:1), letting the next ladder rung answer. The heat
+  filter's `normalized_innovation >= FILTER_GATE_NIS` on a meter-sourced step
+  is the "it was wrong" signal: `correct()` moves that reading to the other
+  distribution and it stays as learning. Learned samples are bounded by count
+  (120), not time, so a correction made minutes later still sees what it fixes
+  and it survives a restart. `at_rest()` is now only a compatibility view.
+  The meter's two jobs stay independent [D110]: the on/off answer is the
+  posterior odds; draw is `reading − resting` at one working head's effort,
+  never gated on what the on/off ladder concluded. A wrong gate on
+  `compressor is RUNNING` was added and removed on 27 Nov after checking the
+  spec; `test_draw_from_load_step` covers it. `HouseState.meters` sits last
+  in the dataclass to keep positional callers
+  working; replay seeds it with `draw_kw` wired through the coordinator.
+  Failing-first tests: `tests/pure/test_meter_model.py` (8, failed then passed).
+  Office raw replay: 120 stopped samples (median 13 W, MAD 4 W); 132/109/138 W
+  in cool are RUNNING/METER, genuine fan-only/off stay STOPPED. Model evidence
+  blocks 8/12 plan ticks vs the old rule's 6/12. All 11 exported index rows
+  remain out of band (30.69-31.84): observer mechanism only, comfort **not**
+  shown — a live night is still needed. Final checks: ruff clean, diff clean,
+  pure 623 OK, sim 3 OK, HA 143 OK. Scratch replay:
+  `tools/_rev27/replay_office_27.py`. Committed locally, not pushed or
+  released; `#39-#42` remain open and publishing is gated. Review findings
+  left for the publish gate are recorded in `session-handoff.md`.
 - **0.10.16 released (24 Nov 2026, `f94c731`).** Tag `v0.10.16`, the release
   and `main` all named `f94c731` at the time. It carries #29 and #30 in full.
   The earlier 0.10.16 of the same day was rolled back: its release and tag were

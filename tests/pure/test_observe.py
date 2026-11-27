@@ -496,8 +496,10 @@ class Meters(unittest.TestCase):
     def test_resting_level_and_the_draw_above_it(self) -> None:
         m = observe.UnitMeters()
         m.add(NOW, "u1", 0.02)
+        m.observe_resting(NOW, "u1", 0.02)
         m.add(NOW + timedelta(seconds=30), "u1", 0.03)
-        self.assertLess(m.draw("u1") or 0.0, 0.15)  # only the fan: nothing for the learner to keep
+        m.observe_resting(NOW + timedelta(seconds=30), "u1", 0.03)
+        self.assertAlmostEqual(m.draw("u1") or 0.0, 0.005, places=3)  # only the fan
         m.add(NOW + timedelta(seconds=60), "u1", 0.92)
         self.assertAlmostEqual(m.resting("u1") or 0.0, 0.025, places=3)
         self.assertAlmostEqual(m.draw("u1") or 0.0, 0.895, places=3)
@@ -529,12 +531,78 @@ class MeteredCompressor(unittest.TestCase):
 
     def test_the_meter_answers_before_the_house_load(self) -> None:
         """A unit's own meter, not the whole house's load, says whether its
-        compressor runs [D110]."""
-        s = build(states=self.states("900"), unit_meters={"own:climate.office": "sensor.meter"})
+        compressor runs, once it has learned where that unit rests [D110][D119]."""
+        unit = "own:climate.office"
+        m = observe.UnitMeters()
+        for i, w in enumerate((10, 20, 30)):
+            when = NOW + timedelta(seconds=30 * i)
+            m.add(when, unit, w / 1000.0)
+            m.observe_resting(when, unit, w / 1000.0)
+        s = build(states=self.states("900"), unit_meters={unit: "sensor.meter"}, meter_history=m,
+                  draw_kw={unit: 1.2})
         self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source), (CS.RUNNING, SRC.METER))
         self.assertAlmostEqual(s.heads[0].power.value or 0.0, 0.9, places=3)
-        s = build(states=self.states("20"), unit_meters={"own:climate.office": "sensor.meter"})
+        s = build(states=self.states("20"), unit_meters={unit: "sensor.meter"}, meter_history=m,
+                  draw_kw={unit: 1.2})
         self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source), (CS.STOPPED, SRC.METER))
+
+    def test_a_slow_inverter_is_not_called_stopped_before_rest_is_learned(self) -> None:
+        """The office on 27 Nov 2026: the compressor slowed from 554 W to
+        110 W while the head was still in cool. A meter that has not yet
+        learned where this unit rests cannot call that a stop [D101][D110]."""
+        s = build(states=self.states("110"), unit_meters={"own:climate.office": "sensor.meter"},
+                  draw_kw={"own:climate.office": 1.2})
+        self.assertIsNot(s.heads[0].compressor, CS.STOPPED)
+
+    def test_a_stale_reading_does_not_teach_the_unit_where_its_fan_sits(self) -> None:
+        """At the instant of a change to fan-only the meter can still show the
+        compressor's last draw, and can be seconds behind the head. Only a
+        settled, fresh reading teaches this unit's fan level [D119]."""
+        unit = "u1"
+        obs = observe.RoomObserver(room(heads=(models.HeadConfig("climate.office", unit, None, "sensor.meter"),)))
+        meters = observe.UnitMeters()
+        for offset, watts, age in ((0, 500, 50.0), (30, 20, 0.0), (60, 10, 0.0)):
+            when = NOW + timedelta(seconds=offset)
+            states = self.states(str(watts), "fan_only")
+            states["climate.office"] = models.RawState("climate.office", "fan_only",
+                                                       {"temperature": 23.0, "current_temperature": 24.0,
+                                                        "fan_mode": "auto"}, when, when)
+            reported = when - timedelta(seconds=age)
+            states["sensor.meter"] = models.RawState("sensor.meter", str(watts),
+                                                     {"unit_of_measurement": "W"}, reported, reported)
+            build(observer=obs, now=when, states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters)
+        self.assertEqual([v for _, v in meters.rest_samples[unit]], [0.02, 0.01])
+        self.assertAlmostEqual(meters.resting(unit) or 0.0, 0.015, places=3)
+
+    def test_the_unit_learns_its_own_band_and_sees_the_27_nov_cycle(self) -> None:
+        """The office's fan sits at 9-25 W and its inverter slows to 110 W
+        while still in cool. The band is learned from this unit's own fan
+        readings; falling back into it is a stop, staying above it is not
+        [D101][D119]."""
+        unit = "own:climate.office"
+        meters = observe.UnitMeters()
+        readings = ((12, "fan_only"), (9, "fan_only"), (17, "fan_only"), (25, "fan_only"),
+                    (13, "fan_only"), (554, "cool"), (184, "cool"), (110, "cool"), (11, "cool"))
+        seen: list[tuple[int, str, models.CompressorState]] = []
+        obs = observe.RoomObserver(room(
+            heads=(models.HeadConfig("climate.office", unit, None, "sensor.meter"),)))
+        for i, (watts, mode) in enumerate(readings):
+            when = NOW + timedelta(seconds=30 * i)
+            meters.add(when, unit, watts / 1000.0)
+            states = self.states(str(watts), mode)
+            states["climate.office"] = models.RawState(
+                "climate.office", mode, {"temperature": 23.0, "current_temperature": 24.0,
+                                         "fan_mode": "auto"}, when, when)
+            states["sensor.meter"] = models.RawState("sensor.meter", str(watts),
+                                                     {"unit_of_measurement": "W"}, when, when)
+            snap = build(observer=obs, states=states, now=when,
+                         unit_meters={unit: "sensor.meter"}, meter_history=meters, draw_kw={unit: 1.2})
+            seen.append((watts, mode, snap.heads[0].compressor))
+        self.assertEqual([s for _, _, s in seen[:5]], [CS.STOPPED] * 5, seen)
+        self.assertEqual([s for _, _, s in seen[5:8]], [CS.RUNNING] * 3, seen)
+        self.assertIs(seen[-1][2], CS.STOPPED, seen)
+        self.assertAlmostEqual(meters.resting(unit) or 0.0, 0.015, places=3)
 
     def test_a_head_on_its_fan_is_stopped_whatever_the_meter_says(self) -> None:
         """The meter measures the circuit; a head in fan-only is not running

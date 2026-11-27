@@ -207,12 +207,31 @@ LOAD_NOISE_MIN_READINGS: Final = 20  # [Prop]
 LOAD_STEP_SIGMAS: Final = 3.0  # [Der]
 CHI2_1_MEDIAN: Final = 0.4549364231195724  # [Der]
 LOAD_WATCH_RECENT_S: Final = 60.0  # [Prop]
-# An outdoor unit's own meter [D110]. The compressor draws well over 0.15 kW
-# and its stopped fan well under it, so the meter separates them without
-# learning anything; readings are kept over the last 3 minutes, so the unit's
-# resting level is known from any stop in that time.
-METER_RUNNING_KW: Final = 0.15  # [Der]
+# An outdoor unit's own meter [D110][D119]. Each unit learns where its own
+# compressor stops from readings its heads label as off or fan-only; no watt
+# value is shared between rooms. Readings are kept for the last 3 minutes, so
+# the unit's resting level is known from any stop in that time.
 METER_KEEP_S: Final = 3 * 60.0  # [Prop]
+# A mode change and its meter reading can be seconds apart, and a compressor
+# spins down after a stop: only a reading taken once every head on the unit
+# has settled in off/fan-only teaches that unit's fan level [D119].
+METER_REST_SETTLE_S: Final = 30.0  # [Prop]
+# The meter's two learned distributions are evidence, not a watt gate. A
+# reading is a compressor answer only when the posterior odds pass this
+# figure; otherwise the next rung of the ladder answers [D120].
+METER_MODEL_POSTERIOR_ODDS: Final = 19.0  # [Prop] 95% posterior odds
+# A watt reading is reported to the nearest watt, so a distribution cannot be
+# more certain than about five watts: a floor keeps identical fan readings
+# from becoming infinitely strong evidence [Prop].
+METER_MODEL_MIN_VAR_KW2: Final = (0.005) ** 2
+METER_MODEL_MIN_SAMPLES: Final = 3  # [Prop] a distribution needs three readings
+# Labelled readings are what the unit has learned, not a moving window: keep
+# a bounded set so a later correction can still see the fan level it fixes.
+METER_MODEL_SAMPLES: Final = 120  # [Prop]
+# The learned draw is a start point, not a measured running level: give it a
+# quarter of its size as scatter until the unit's own running readings say
+# better [Prop].
+METER_MODEL_DRAW_SD_FRACTION: Final = 0.25
 
 # --------------------------------------------------------------------------
 # Model (Module 2, Section 4.2-4.3)

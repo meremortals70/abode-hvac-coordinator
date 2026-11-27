@@ -33,7 +33,12 @@ from .const import (
     LOAD_STEP_SIGMAS,
     LOAD_WATCH_RECENT_S,
     METER_KEEP_S,
-    METER_RUNNING_KW,
+    METER_MODEL_DRAW_SD_FRACTION,
+    METER_MODEL_MIN_SAMPLES,
+    METER_MODEL_MIN_VAR_KW2,
+    METER_MODEL_POSTERIOR_ODDS,
+    METER_MODEL_SAMPLES,
+    METER_REST_SETTLE_S,
     OUTDOOR_TOO_OLD_S,
     POWER_TOO_OLD_S,
     WINDOW_FACINGS,
@@ -106,6 +111,13 @@ def _to_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return out if math.isfinite(out) else None
+
+
+def power_kw(value: Any, unit: Any) -> float | None:
+    """A meter reading in kW, in the units Observe already knows [D120]."""
+    v = _to_float(value)
+    convert = _POWER_KW.get(unit if isinstance(unit, str) else None)
+    return None if v is None or convert is None else convert(v)
 
 
 class _Reader:
@@ -213,20 +225,42 @@ class LoadHistory:
 
 @dataclass(slots=True)
 class UnitMeters:
-    """Each outdoor unit's own meter over the last few minutes [D110].
+    """Each outdoor unit's own meter, as two learned distributions [D110][D120].
 
     One meter measures one circuit, and each air conditioner's isolator feeds
     one circuit, so the meter is the outdoor unit's: a unit with one head is
     that head's own unit, and a unit with several heads is the system they
-    share. A reading below the running level is the unit with its compressor
-    stopped, so the resting level is the median of those readings, and the
-    draw is what the meter reads above it. Nothing is learned for a unit
-    until it has been seen resting, because until then its fan would be
-    counted as its compressor.
+    share. The unit learns what it draws with the compressor stopped from
+    readings its heads label as off or fan-only, and what it draws running
+    from readings its frequency or `hvac_action` labels as running. Until the
+    room's own prediction error has corrected one, the learned draw is the
+    running model's start point. A watt is never a gate: a reading is weighed
+    against both distributions and the meter is silent unless one explains it
+    far better than the other [D120]. No figure is shared between units.
     """
 
     keep_s: float = METER_KEEP_S
+    learn_keep: int = METER_MODEL_SAMPLES
     samples: dict[str, deque[tuple[datetime, float]]] = field(default_factory=dict)
+    # Readings the head's own mode says are the fan, or that the room's
+    # prediction error has corrected to be the fan.
+    rest_samples: dict[str, deque[tuple[datetime, float]]] = field(default_factory=dict)
+    # Readings a frequency sensor or hvac_action says are the compressor, or
+    # that the room's prediction error has corrected to be the compressor.
+    run_samples: dict[str, deque[tuple[datetime, float]]] = field(default_factory=dict)
+    corrections: dict[str, int] = field(default_factory=dict)
+
+    def _keep(self, readings: deque[tuple[datetime, float]], when: datetime) -> None:
+        """The raw meter has a short window: only its latest reading speaks."""
+        while readings and (when - readings[0][0]).total_seconds() > self.keep_s:
+            readings.popleft()
+
+    def _keep_learned(self, readings: deque[tuple[datetime, float]]) -> None:
+        """A labelled reading is learning and stays until the learned set is
+        full; a correction minutes later must still see what it corrects
+        [D120]."""
+        while len(readings) > self.learn_keep:
+            readings.popleft()
 
     def add(self, when: datetime, unit: str, kw: float | None) -> None:
         """Record one unit's meter reading in kW (None is not recorded)."""
@@ -234,8 +268,60 @@ class UnitMeters:
             return
         readings = self.samples.setdefault(unit, deque())
         readings.append((when, kw))
-        while readings and (when - readings[0][0]).total_seconds() > self.keep_s:
-            readings.popleft()
+        self._keep(readings, when)
+
+    def observe_resting(self, when: datetime, unit: str, kw: float | None) -> None:
+        """Record a reading the head's own mode says is the fan, not the
+        compressor. Each unit learns its own level from its own readings."""
+        if kw is None or not math.isfinite(kw):
+            return
+        readings = self.rest_samples.setdefault(unit, deque())
+        readings.append((when, kw))
+        self._keep_learned(readings)
+
+    def observe_running(self, when: datetime, unit: str, kw: float | None) -> None:
+        """Record a reading the unit's own frequency or hvac_action says is
+        the compressor. The head's mode alone is not such a label [D120]."""
+        if kw is None or not math.isfinite(kw):
+            return
+        readings = self.run_samples.setdefault(unit, deque())
+        readings.append((when, kw))
+        self._keep_learned(readings)
+
+    def correct(self, when: datetime, unit: str, kw: float | None, *, running: bool) -> None:
+        """The room's prediction error says a meter reading was misread.
+        Move that reading to the distribution named by `running` and keep
+        learning from it; a correction is an observation, not an override
+        [D120]."""
+        if kw is None or not math.isfinite(kw):
+            return
+        wrong = self.rest_samples if running else self.run_samples
+        right = self.run_samples if running else self.rest_samples
+        # the same reading must not teach both hypotheses at once
+        wrong[unit] = deque((t, v) for t, v in wrong.get(unit, ()) if t != when)
+        readings = right.setdefault(unit, deque())
+        readings.append((when, kw))
+        self._keep_learned(readings)
+        self.corrections[unit] = self.corrections.get(unit, 0) + 1
+
+    def absorb(self, other: UnitMeters) -> None:
+        """Merge another replay's learning into this one, once per reading."""
+        for attr in ("samples", "rest_samples", "run_samples"):
+            mine = getattr(self, attr)
+            for unit, readings in getattr(other, attr).items():
+                target = mine.setdefault(unit, deque())
+                have = set(target)
+                for sample in readings:
+                    if sample not in have:
+                        target.append(sample)
+                        have.add(sample)
+                if target:
+                    if attr == "samples":
+                        self._keep(target, target[-1][0])
+                    else:
+                        self._keep_learned(target)
+        for unit, count in other.corrections.items():
+            self.corrections[unit] = self.corrections.get(unit, 0) + count
 
     def has(self, unit: str) -> bool:
         """Whether this unit has a meter that has reported."""
@@ -246,17 +332,121 @@ class UnitMeters:
         readings = self.samples.get(unit)
         return readings[-1][1] if readings else None
 
+    @staticmethod
+    def _distribution(readings: Sequence[tuple[datetime, float]]) -> tuple[float, float] | None:
+        values = [kw for _, kw in readings]
+        if len(values) < METER_MODEL_MIN_SAMPLES:
+            return None
+        # A mean and a variance let a correction change the model a little at
+        # a time. A median would not move until a corrected reading became the
+        # middle sample, so the same mistake could stay in place [D120].
+        return statistics.fmean(values), max(statistics.variance(values), METER_MODEL_MIN_VAR_KW2)
+
+    @staticmethod
+    def _log_normal(kw: float, mean: float, variance: float) -> float:
+        return -0.5 * (math.log(2.0 * math.pi * variance) + (kw - mean) ** 2 / variance)
+
+    def believe(
+        self,
+        unit: str,
+        kw: float | None,
+        draw_kw: float | None = None,
+        prior_running: float = 0.5,
+    ) -> tuple[CompressorState | None, float]:
+        """What the meter says about this unit's compressor, with the log
+        posterior odds behind it. None means the meter cannot answer and the
+        next rung of the ladder speaks [D120]."""
+        if kw is None or not math.isfinite(kw):
+            return None, 0.0
+        stopped = self._distribution(self.rest_samples.get(unit, ()))
+        if stopped is None:
+            return None, 0.0
+        running = self._distribution(self.run_samples.get(unit, ()))
+        if running is None:
+            if draw_kw is None or not math.isfinite(draw_kw) or draw_kw <= 0.0:
+                return None, 0.0
+            # the learned draw above the fan is the running model's start
+            # point. Its scatter is a fraction of that draw: wide enough that
+            # an inverter slowing is still running evidence, narrow enough
+            # that the room's error can correct a mistaken running label
+            # [D120].
+            sd = max(draw_kw * METER_MODEL_DRAW_SD_FRACTION, math.sqrt(METER_MODEL_MIN_VAR_KW2))
+            running = (stopped[0] + draw_kw, sd * sd)
+        prior = min(max(prior_running, 1e-6), 1.0 - 1e-6)
+        odds = (self._log_normal(kw, *running) - self._log_normal(kw, *stopped)
+                + math.log(prior / (1.0 - prior)))
+        limit = math.log(METER_MODEL_POSTERIOR_ODDS)
+        if odds >= limit:
+            return CompressorState.RUNNING, odds
+        if odds <= -limit:
+            return CompressorState.STOPPED, odds
+        return None, odds
+
+    def at_rest(self, unit: str, kw: float | None, draw_kw: float | None = None) -> bool | None:
+        """Compatibility view of the model's answer. The observer reads
+        `believe` directly: no watt comparison decides the compressor."""
+        state, _ = self.believe(unit, kw, draw_kw)
+        return None if state is None else state is CompressorState.STOPPED
+
     def resting(self, unit: str) -> float | None:
-        """The unit with its compressor stopped, kW: the median of the recent
-        readings below the running level. None until one is seen."""
-        low = [kw for _, kw in self.samples.get(unit, ()) if kw < METER_RUNNING_KW]
-        return statistics.median(low) if low else None
+        """The unit's fan level, kW: the centre of the readings its heads
+        labelled as stopped. A draw learner can use two readings; the meter's
+        own answer needs the fitted distribution and so waits for three
+        [D110][D120]."""
+        readings = [kw for _, kw in self.rest_samples.get(unit, ())]
+        return statistics.median(readings) if readings else None
 
     def draw(self, unit: str) -> float | None:
         """What this unit draws now, kW: the meter above its resting level.
         None while either the reading or the resting level is unknown."""
         now, resting = self.now(unit), self.resting(unit)
         return None if now is None or resting is None else max(0.0, now - resting)
+
+    def as_dict(self) -> dict[str, Any]:
+        """What Memory keeps: the learned samples and the corrections."""
+        def pack(readings: dict[str, deque[tuple[datetime, float]]]) -> dict[str, list[list[Any]]]:
+            return {u: [[t.isoformat(), kw] for t, kw in v] for u, v in readings.items()}
+
+        return {"samples": pack(self.samples), "rest": pack(self.rest_samples),
+                "run": pack(self.run_samples), "corrections": dict(self.corrections)}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any] | None) -> UnitMeters:
+        """Restore; a bad time or number is dropped and relearned [D031]."""
+        out = cls()
+
+        def unpack(key: str) -> dict[str, deque[tuple[datetime, float]]]:
+            raw = data.get(key) if isinstance(data, Mapping) else None
+            if not isinstance(raw, Mapping):
+                return {}
+            result: dict[str, deque[tuple[datetime, float]]] = {}
+            for unit, rows in raw.items():
+                if not isinstance(rows, list):
+                    continue
+                for row in rows:
+                    if not isinstance(row, (list, tuple)) or len(row) != 2:
+                        continue
+                    try:
+                        when = datetime.fromisoformat(str(row[0]))
+                        kw = float(row[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if when.tzinfo is not None and math.isfinite(kw):
+                        result.setdefault(str(unit), deque()).append((when, kw))
+            return result
+
+        out.samples = unpack("samples")
+        out.rest_samples = unpack("rest")
+        out.run_samples = unpack("run")
+        for attr in ("rest_samples", "run_samples"):
+            for readings in getattr(out, attr).values():
+                out._keep_learned(readings)
+        raw_corrections = data.get("corrections") if isinstance(data, Mapping) else None
+        if isinstance(raw_corrections, Mapping):
+            for unit, count in raw_corrections.items():
+                if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+                    out.corrections[str(unit)] = count
+        return out
 
 
 @dataclass(slots=True)
@@ -279,6 +469,10 @@ class RoomObserver:
 
     room: RoomConfig
     _load_steps: dict[str, _LoadStepMemory] = field(default_factory=dict)
+    # when each outdoor unit's heads were all last put in off/fan-only: the
+    # meter's reading at the change is still the compressor's last draw
+    # [D119]
+    _rest_since: dict[str, datetime] = field(default_factory=dict)
 
     def build(
         self,
@@ -296,6 +490,7 @@ class RoomObserver:
         commands: Mapping[str, datetime],
         draw_kw: Mapping[str, float | None],
         unit_meters: Mapping[str, str] | None = None,
+        meter_history: UnitMeters | None = None,
         system_temperature_unit: str = "°C",
         measured_clear: float | None = None,
     ) -> Snapshot:
@@ -305,6 +500,8 @@ class RoomObserver:
         in the house (Act). draw_kw: each outdoor unit's learned draw at
         its running effort (Model), None while not yet learned.
         unit_meters: each outdoor unit and the meter on its circuit [D110].
+        meter_history: the units' own learned meter histories, keyed by outdoor
+        unit [D119]. Each one learns its own stopped level from its own readings.
         """
         r = _Reader(states, now, system_temperature_unit)
         room = self.room
@@ -317,9 +514,29 @@ class RoomObserver:
         heads = tuple(
             self._head(r, h.climate, _outdoor_unit(h.climate, h.outdoor_unit), h.frequency_sensor,
                        meters.get(_outdoor_unit(h.climate, h.outdoor_unit)) or h.unit_power,
-                       load_history, commands, draw_kw)
+                       load_history, commands, draw_kw, meter_history)
             for h in room.heads
         )
+        # A unit's fan level is learned only from a settled reading on its own
+        # meter, and only where every head on that unit is off or in fan-only.
+        # The reading at the instant of the change can still be the
+        # compressor's last draw, and another head may be working [D119].
+        if meter_history is not None:
+            by_unit: dict[str, list[HeadSnapshot]] = {}
+            for h in heads:
+                by_unit.setdefault(h.outdoor_unit, []).append(h)
+            for unit, group in by_unit.items():
+                if not all(h.mode in _MODES_NOT_RUNNING for h in group):
+                    self._rest_since.pop(unit, None)
+                    continue
+                since = self._rest_since.setdefault(unit, now)
+                if (now - since).total_seconds() < METER_REST_SETTLE_S:
+                    continue
+                settled = next((h.power for h in group
+                                if h.power.tag is ValueTag.MEASURED and h.power.value is not None
+                                and h.power.age_s is not None and h.power.age_s <= METER_KEEP_S), None)
+                if settled is not None:
+                    meter_history.observe_resting(now, unit, settled.value)
         room_t = _stand_in(room_t, [h.own_temperature for h in heads])
         room_rh = _stand_in(room_rh, [h.own_humidity for h in heads])
 
@@ -386,6 +603,7 @@ class RoomObserver:
         load_history: LoadHistory,
         commands: Mapping[str, datetime],
         draw_kw: Mapping[str, float | None],
+        meter_history: UnitMeters | None = None,
     ) -> HeadSnapshot:
         raw = r.raw(climate)
         frequency = (
@@ -405,7 +623,7 @@ class RoomObserver:
         action_raw = attrs.get("hvac_action")
         action = str(action_raw) if action_raw is not None else None
         state, source = self._compressor(climate, outdoor_unit, frequency, power, action, raw.state, load_history,
-                                         commands, draw_kw, r.now)
+                                         commands, draw_kw, r.now, meter_history)
         return HeadSnapshot(
             climate=climate,
             outdoor_unit=outdoor_unit,
@@ -436,6 +654,7 @@ class RoomObserver:
         commands: Mapping[str, datetime],
         draw_kw: Mapping[str, float | None],
         now: datetime,
+        meter_history: UnitMeters | None = None,
     ) -> tuple[CompressorState, CompressorSource]:
         """COMPRESSOR STATE; the first answer that exists wins (4.8).
 
@@ -452,26 +671,36 @@ class RoomObserver:
         # (decision of 27 October 2026; never "running" from the mode [D025])
         if mode in _MODES_NOT_RUNNING:
             # known stopped: when the head is put to work, its compressor
-            # starts stopped, and the power now is where it stands stopped
+            # starts stopped. The settled meter reading teaches this unit
+            # where its own fan sits in build(), not this one [D119].
             memory = self._load_steps.setdefault(climate, _LoadStepMemory())
             memory.state, memory.base = CompressorState.STOPPED, None
             return CompressorState.STOPPED, CompressorSource.MODE
-        # 1. frequency sensor MEASURED: running if above 0 Hz [Prop]
+        # 1. frequency sensor MEASURED: running if above 0 Hz [Prop]. Its
+        # reading labels the meter for the running or stopped distribution.
         if frequency.tag is ValueTag.MEASURED and frequency.value is not None:
             running = frequency.value > 0.0
+            if meter_history is not None and power.tag is ValueTag.MEASURED:
+                if running:
+                    meter_history.observe_running(now, outdoor_unit, power.value)
+                else:
+                    meter_history.observe_resting(now, outdoor_unit, power.value)
             return (CompressorState.RUNNING if running else CompressorState.STOPPED), CompressorSource.FREQUENCY
-        # 2. the meter on this unit's circuit MEASURED [D110]. One meter per
-        # isolator switch, and an isolator feeds one compressor, so the
-        # reading is that compressor's whichever head is asking. The mode
-        # guard above keeps a head that is not working out of it; which head
-        # the draw belongs to is the learner's question, not this one
-        if power.tag is ValueTag.MEASURED and power.value is not None:
-            running = power.value >= METER_RUNNING_KW
-            return (CompressorState.RUNNING if running else CompressorState.STOPPED), CompressorSource.METER
-        # 3. hvac_action reported [D025]
+        # 2. the meter on this unit's circuit MEASURED [D110][D120]. Its
+        # reading is weighed against the unit's own learned stopped and
+        # running distributions; it is silent where neither explains it.
+        if (power.tag is ValueTag.MEASURED and power.value is not None and meter_history is not None):
+            state, _ = meter_history.believe(outdoor_unit, power.value, draw_kw.get(outdoor_unit))
+            if state is not None:
+                return state, CompressorSource.METER
+        # 3. hvac_action reported [D025], another label for the meter model
         if action in _ACTION_RUNNING:
+            if meter_history is not None and power.tag is ValueTag.MEASURED:
+                meter_history.observe_running(now, outdoor_unit, power.value)
             return CompressorState.RUNNING, CompressorSource.HVAC_ACTION
         if action in _ACTION_NOT_RUNNING:
+            if meter_history is not None and power.tag is ValueTag.MEASURED:
+                meter_history.observe_resting(now, outdoor_unit, power.value)
             return CompressorState.STOPPED, CompressorSource.HVAC_ACTION
         memory = self._load_steps.setdefault(climate, _LoadStepMemory())
         # 4. the house power, watched while the head is in a working mode
@@ -491,9 +720,11 @@ def _watch_power(memory: _LoadStepMemory, load_history: LoadHistory, draw: float
     its median over the 3 minutes before that. A rise of the step (half
     the unit's learned draw, never less than three times the house's own
     learned noise; that alone before any draw is learned) is a start, and where it stood is kept as the power with this
-    compressor stopped. A fall to within half a step of that is a stop.
-    An inverter slows as the room nears its setpoint, so a fall that stays
-    above it is the unit slowing, not stopping [Prop]."""
+    compressor stopped. It is a stop only when the load falls back to that
+    level within the house's own noise. An inverter slows as the room nears
+    its setpoint and can draw close to its stopped level while still
+    running, so half the compressor's draw is not a stop threshold [D101].
+"""
     noise_step = load_history.step_kw()
     if noise_step is None:
         return  # the house's noise is not yet known
@@ -508,7 +739,9 @@ def _watch_power(memory: _LoadStepMemory, load_history: LoadHistory, draw: float
     # often as not, and must not lift where the power stood stopped
     before = statistics.median(earlier)
     if memory.state is CompressorState.RUNNING:
-        if memory.base is not None and level < memory.base + step / 2.0:
+        # a fall back to the stopped level is the stop; a low inverter draw
+        # that stays above it is the compressor slowing, not stopping [D101]
+        if memory.base is not None and level <= memory.base + noise_step / 2.0:
             memory.state = CompressorState.STOPPED
             memory.base = level
         return

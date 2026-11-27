@@ -20,6 +20,7 @@
     "recorder"
   ],
   "documentation": "https://github.com/meremortals70/abode-hvac-coordinator",
+  "homeassistant": "2026.10.4",
   "integration_type": "hub",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/meremortals70/abode-hvac-coordinator/issues",

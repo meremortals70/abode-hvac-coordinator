@@ -25,7 +25,6 @@ from ..const import (
     DRAW_STEP_WINDOW_S,
     DRAW_WITHOUT_LOAD_SENSOR_KW,
     LOAD_STEP_WINDOW_S,
-    METER_RUNNING_KW,
     UNIT_CURVE_EFFORTS_C,
     UNIT_MIN_RATE_HOLD_MIN,
 )
@@ -375,7 +374,15 @@ class DrawLearner:
                 continue
             effort = head_effort(working[0])
             draw = meters.draw(unit)
-            if effort is None or draw is None or draw < METER_RUNNING_KW:
+            # The meter has two independent jobs [D110][D120]: it says
+            # whether the compressor runs, and it measures what the unit
+            # draws. Draw learning needs only a known resting level and a
+            # reading above it at one head's effort — the same rule whatever
+            # the on/off ladder concluded. A reading at the fan level has no
+            # draw to learn; a reading above it is the compressor's, and a
+            # second gate here would make the power budget depend on a
+            # decision the meter is allowed to be silent about [D110].
+            if effort is None or draw is None or draw <= 0.0:
                 continue
             self._add(unit, max(effort, 0.0), draw)
 

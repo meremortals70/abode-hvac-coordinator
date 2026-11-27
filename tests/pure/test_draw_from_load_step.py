@@ -95,8 +95,8 @@ class DrawFromMeter(unittest.TestCase):
         snap = observe.RoomObserver(_room()).build(
             house=models.HouseConfig(), states=self.states(now, watts, setpoint), now=now,
             choices=models.RoomChoices(), location=None, forecast=(), forecast_temperature_unit=None,
-            forecast_wind_unit=None, tariff=(), load_history=observe.LoadHistory(), commands={}, draw_kw={},
-            unit_meters={UNIT: "sensor.meter"},
+            forecast_wind_unit=None, tariff=(), load_history=observe.LoadHistory(), commands={},
+            unit_meters={UNIT: "sensor.meter"}, meter_history=meters, draw_kw={UNIT: 1.2},
         )
         draw.observe(now, snap.heads, {}, observe.LoadHistory(), meters)
 
@@ -105,6 +105,9 @@ class DrawFromMeter(unittest.TestCase):
         now = T0
         meters.add(now, UNIT, 0.02)
         meters.add(now + timedelta(seconds=30), UNIT, 0.02)  # the resting level: the fan
+        # the head labels its own fan level; no watt value is shared [D119]
+        for i, w in enumerate((0.01, 0.02, 0.03)):
+            meters.observe_resting(now + timedelta(seconds=30 * i), UNIT, w)
         self.observe(draw, meters, now, "20", 24.0)  # resting: nothing to learn
         self.assertIsNone(draw.draw_at(UNIT, 2.0))
         now += timedelta(seconds=30)
@@ -112,6 +115,24 @@ class DrawFromMeter(unittest.TestCase):
         self.observe(draw, meters, now, "1520", 22.0)  # 2 K of effort, 1.5 kW above resting
         self.assertAlmostEqual(draw.draw_at(UNIT, 2.0) or 0.0, 1.5, places=2)
         self.assertEqual(draw.table[UNIT], {3: (1.5, 1)})  # effort 2 is bin 3, one reading
+
+    def test_the_draw_is_measured_when_the_on_off_ladder_cannot_decide(self) -> None:
+        """The meter's two jobs are independent [D110][D120]: it measures the
+        draw at one working head's effort whether or not the on/off ladder
+        could say the compressor ran. `_working` already falls back to the
+        mode where the state is unknown; a second gate on RUNNING would make
+        the power budget depend on a decision the meter may be silent about."""
+        draw, meters = unit.DrawLearner(has_load_sensor=True), observe.UnitMeters()
+        for i, w in enumerate((0.01, 0.02, 0.03)):
+            meters.observe_resting(T0 + timedelta(seconds=30 * i), UNIT, w)
+        meters.add(T0, UNIT, 1.52)
+        missing = models.Reading(None, models.ValueTag.MISSING)
+        head = models.HeadSnapshot(
+            CLIMATE, UNIT, True, "cool", 22.0, None, 24.0, None, "auto", None, None,
+            missing, models.CompressorState.UNKNOWN, models.CompressorSource.UNKNOWN, missing,
+        )
+        draw.observe(T0, [head], {}, observe.LoadHistory(), meters)
+        self.assertAlmostEqual(draw.draw_at(UNIT, 2.0) or 0.0, 1.5, places=2)
 
     def test_a_metered_unit_is_not_learned_from_the_house_load(self) -> None:
         """The load step would read the whole house, so a metered unit's draw

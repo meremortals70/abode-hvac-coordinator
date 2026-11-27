@@ -109,6 +109,7 @@ from .model.forecast import ForecastInput, drift_now
 from .model.humidity import HumidityFilter, moisture_figures
 from .model.physics import Figures, figures
 from .model.unit import (
+    DrawLearner,
     curve_efforts,
     effort_for_rate,
     head_direction,
@@ -360,6 +361,14 @@ def _by_unit(draws: Mapping[tuple[str, str], float | None]) -> dict[str, float |
         else:
             out[unit] = d
     return out
+
+
+def _seed_draws(draw: DrawLearner, units: Mapping[str, str]) -> dict[str, float]:
+    """The running start point for each metered unit: its own learned draw at
+    the top effort, which is also the fallback with no load sensor [D028][D120]."""
+    top = max(curve_efforts())
+    return {unit: value for unit, value in (
+        (u, draw.draw_at(u, top)) for u in units) if value is not None and value > 0.0}
 
 
 def _unit_meters(rooms: Mapping[str, Any]) -> dict[str, str]:
@@ -653,6 +662,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         self.version = str(integration.version) if integration.version is not None else None
         data = await self.memory.async_load()
         self._stored_rooms, self.house_state = from_data(data, has_load_sensor=self.house.house_load is not None)
+        self.meters = self.house_state.meters  # the meter's own learning survives a restart [D120]
         if self.house.grid_power and self.house.grid_positive_is_import is not None:
             self.grid = GridChecks.restore(self.house.grid_positive_is_import, self.house_state.grid)
         self._words = await async_get_translations(self.hass, self.hass.config.language, "exceptions", [DOMAIN])
@@ -716,6 +726,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             r.state.arbiter = r.control.arbiter
             rooms[rid] = r.state
         self.house_state.grid = self.grid.as_dict() if self.grid is not None else {}
+        self.house_state.meters = self.meters
         return to_data(rooms, self.house_state)
 
     async def async_shutdown_rooms(self) -> None:
@@ -1051,6 +1062,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             commands=self._last_command,
             draw_kw=draw_now,
             unit_meters=unit_meters,
+            meter_history=self.meters,
             system_temperature_unit=system_unit,
             measured_clear=self._clear_now,
         )
@@ -1063,7 +1075,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                         else run.comfort.occupied is not False)
             model.minute(snap, _local_hour(now), occupied=occupied)
         if five:
-            model = await self._in_executor(run, lambda m: m.five_minutes(now))
+            model = await self._in_executor(run, lambda m: m.five_minutes(now, self.meters))
             run.replan = True
             if model.heat is not None:
                 self.memory.learned()
@@ -1878,8 +1890,11 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                         run.learning_since = end
                         run.replan = True
                 return
+            meters = UnitMeters()
+            unit_meters = _unit_meters({room_id: run})
             result = await self.hass.async_add_executor_job(self._replay, model, run.config, histories,
-                                                            max(first, start), end)
+                                                            max(first, start), end, meters, unit_meters,
+                                                            _seed_draws(self.house_state.draw, unit_meters))
             if self._closing or room_id not in self.rooms:
                 return
             if (model.heat is None or result.corrections == 0) and not reset:
@@ -1888,6 +1903,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                              "stands", run.config.name, result.days)
                 return
             async with self._lock:
+                self.meters.absorb(result.meters)  # the meter model is house-wide learning [D120]
                 run.state.model = model
                 run.learning_since = end
                 run.replan = True
@@ -1898,12 +1914,13 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             run.seeding = False
 
     def _replay(self, model: RoomModel, room: RoomConfig, histories: Mapping[str, Sequence[RawState]],
-                start: datetime, end: datetime) -> Any:
+                start: datetime, end: datetime, meters: UnitMeters,
+                unit_meters: Mapping[str, str], draw_kw: Mapping[str, float]) -> Any:
         return replay(model, room=room, house=self.house, histories=histories, start=start, end=end,
                       tz=dt_util.get_default_time_zone(),
                       location=(self.hass.config.latitude, self.hass.config.longitude),
                       system_temperature_unit=self.hass.config.units.temperature_unit,
-                      stop=lambda: self._closing)
+                      meters=meters, unit_meters=unit_meters, draw_kw=draw_kw, stop=lambda: self._closing)
 
     # ------------------------------------------------------------------
     # Diagnostics [D052]

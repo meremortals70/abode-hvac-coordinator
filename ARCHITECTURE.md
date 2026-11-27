@@ -43,21 +43,25 @@ custom_components/abode_hvac_coordinator/
 ├── quality_scale.yaml       # HA quality scale checklist
 ├── brand/                   # Brand assets
 ├── translations/            # UI translations
-├── control/                 # Control algorithms (plan / PID)
-├── model/                   # Thermal model learning and prediction
+├── act.py                   # Module 8: sends and records (may use Home Assistant)
+├── evidence.py              # Module 9: trace, scorecard, warnings
+├── memory.py                # Module 10: persistence (uses Home Assistant)
+├── const.py                 # Foundation, no Home Assistant imports
+├── models.py                # Foundation, no Home Assistant imports
+├── forms.py                 # Integration helper, no Home Assistant imports
 └── pure decision layer (no Home Assistant imports)
     ├── hci.py               # Comfort index calculations
     ├── psychro.py           # Psychrometrics
     ├── sun.py               # Solar gain
+    ├── capabilities.py      # Unit abilities
+    ├── linalg.py            # Linear algebra utilities
+    ├── observe.py           # Observation / filtering
+    ├── model/               # Core thermal model
     ├── comfort.py           # Comfort targets and bands
     ├── economics.py         # Cost / energy economics
-    ├── limits.py            # Safety and operational limits
+    ├── control/             # Plan, PID and arbiter
     ├── delivery.py          # Deliverable setpoints
-    ├── act.py               # Actuation decisions
-    ├── observe.py           # Observation / filtering
-    ├── forms.py             # Form / schedule helpers
-    ├── linalg.py            # Linear algebra utilities
-    └── model/               # Core thermal model
+    └── limits.py            # Safety and operational limits
 
 tests/
 ├── pure/                    # stdlib-only unit tests of the decision layer

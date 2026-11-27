@@ -145,8 +145,11 @@ cannot be scrubbed, so rotation is the only remedy, and it is the user's call.
 
 - `custom_components/abode_hvac_coordinator/` — the integration
   - Pure decision layer (no Home Assistant imports): `hci.py`, `psychro.py`,
-    `sun.py`, `comfort.py`, `economics.py`, `limits.py`, `delivery.py`, `act.py`,
-    `observe.py`, `forms.py`, `capabilities.py`, `linalg.py`, `model/`, `control/`
+    `sun.py`, `capabilities.py`, `linalg.py`, `observe.py`, `model/`,
+    `comfort.py`, `economics.py`, `control/`, `delivery.py`, `limits.py`
+  - Modules 8–10 (may use Home Assistant): `act.py`, `evidence.py`, `memory.py`
+  - Integration helpers (no Home Assistant imports): `const.py`, `models.py`,
+    `forms.py`
   - Home Assistant layer: `__init__.py`, `coordinator.py`, `config_flow.py`,
     `entity.py`, `sensor.py`, `switch.py`, `number.py`, `select.py`, `button.py`,
     `diagnostics.py`
@@ -240,6 +243,19 @@ The room and the house are models; the plan optimises within them [D104].
   and let the optimiser choose; a threshold that suppresses the symptom hides the
   term that should have priced it. The 60 % RH gate on dry mode, added and removed
   on 11 November 2026, is the worked example [D103][D104].
+- **Every room is individual.** Size, structure, insulation, glazing,
+  sun-facing, capacity and draw all differ, even between rooms with the same
+  brand and type of head. Every figure is learned from that room or that
+  outdoor unit's own readings and kept with it: no house-wide constant, no
+  figure copied from another room, no fallback to a neighbour's value. The
+  office and living room draw differently for the same function; one watt
+  threshold cannot serve both [D104][D119].
+- **Comfort is the purpose.** A fix is not a fix if the room still sits outside
+  its band. Judge a control change by the room's index against its own band,
+  not by whether an internal label looks right. On 27 November 2026 a metered
+  inverter slowing to 110 W was called a stop, the plan's minimum rest held the
+  office on fan-only quiet at index 31.28 against an occupied band of 25.5-28.0
+  [D101][D110][D119].
 - **Record it as a D-record** in `docs/decisions/`, with a test that fails before
   and passes after.
 

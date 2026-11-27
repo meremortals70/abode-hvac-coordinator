@@ -1,6 +1,87 @@
 # Session handoff
 
-> Last updated: 25 Nov 2026
+> Last updated: 27 Nov 2026
+
+## Current task (27 Nov 2026) — the meter feeds the model, not a rule [D120]
+
+The user rejected D119's learned watt band: the meter must seed the model,
+the room's own prediction error must say when it was wrong, and it must correct
+and keep learning. D120 records that. The office incident (13:15, index 31.28
+against a 25.5-28.0 band) came from the 0.15 kW threshold calling a slowing
+inverter a stop; D119's per-unit band was still a rule because nothing changed
+the label when the room showed it was wrong.
+
+What is built and committed locally, unreleased:
+
+- `UnitMeters` (observe.py) keeps two fitted distributions per unit: stopped
+  from head-labelled off/fan-only readings, running from readings a frequency
+  sensor or `hvac_action` labels, seeded from that unit's learned draw with a
+  quarter-of-draw scatter when no running label exists. `believe()` is a log
+  likelihood ratio with a 19:1 decision; it returns `None` (silent) in the
+  middle so the next ladder rung answers. No watt gate, no shared figure.
+- The "wrong" signal is `FilterStep.normalized_innovation >= FILTER_GATE_NIS`
+  on a five-minute step whose compressor state came from the meter
+  (`model/__init__.py` `_correct_meter()`, `_MeterMinute`). `UnitMeters.correct()`
+  moves that reading to the other distribution; the mean/variance fit means it
+  actually moves the model, and 120-sample bounded learning means the
+  correction survives a restart. Sign checked: cooling + residual `nu > 0`
+  corrects RUNNING→STOPPED; heating + residual `nu < 0` does the same.
+- `at_rest()` is now only a compatibility view. **The meter's two jobs stay
+  independent** [D110][D120]: `believe()` answers on/off; draw is
+  `reading − resting` at one working head's effort, gated only on a known
+  resting level and `draw > 0`, never on the on/off answer. I first gated it
+  on `compressor is RUNNING`; the user pointed out this was already specified,
+  D110 and architecture.md 4.7/4.8 confirmed it, and the gate was removed
+  with a failing-first test (`test_the_draw_is_measured_when_the_on_off_ladder_cannot_decide`).
+  `memory.replay()` takes `draw_kw`; coordinator load/save/cycle/seed wire the
+  persisted `UnitMeters` and the draw seed. `HouseState.meters` was moved to
+  the **end** of the dataclass so positional callers still work.
+
+Failing test first: `tests/pure/test_meter_model.py` (8 tests) failed on the
+old rule, passed after. While implementing, three real gaps surfaced and were
+fixed: a median fit could not move on one correction (now mean/variance), the
+labelled samples were expiring by time before a correction arrived (now bounded
+by count), and the draw learner still asked `at_rest()` (now the observer's
+state). D119, D110, the decisions README and docs/architecture.md were updated
+to point at D120; no D-record was renumbered.
+
+Final checks: ruff clean, `git diff --check` clean, pure 623 OK, sim 3 OK
+(570 s), HA 143 OK. The HA suite first failed on a stale `_replay` stub that
+did not return `SeedResult.meters`; the stub now uses the real dataclass.
+The failing-first check for the gate removal was run both ways: FAIL with
+`compressor is RUNNING`, PASS without.
+
+`tools/_rev27/replay_office_27.py` replays the raw 12:30-13:20 export using only
+the office meter and head modes with a 1.2 kW running seed: 120 stopped samples
+(median 13 W, MAD 4 W), 132/109/138 W in cool are RUNNING/METER, genuine
+fan-only/off stay STOPPED. Model evidence blocks 8/12 plan ticks vs the old
+rule's 6/12. The 11 raw comfort-index rows are 30.69-31.84, all outside
+25.5-28.0: mechanism replay, not a comfort counterfactual. A live night is
+still needed before claiming comfort. Published gate unchanged: no
+push or release; #39-#42 remain open.
+
+### Review gate corrected (27 Nov 2026)
+
+The user corrected the workflow: the full five-mode review gates a GitHub
+publish/release, not a local commit. The review of this change found real items
+left open for the publish gate; none was fixed in this local commit:
+
+- `UnitMeters.absorb()` appends older replay samples after newer live samples
+  and trims from the left, so it can discard the newest learning [HIGH].
+- Settled rest labelling in `RoomObserver.build()` sees only this room's heads;
+  a shared outdoor unit with another head still running can be labelled as fan
+  [HIGH].
+- A fresh-by-age power reading reported before the settle point is accepted as
+  settled [HIGH].
+- `MinuteSample.meter` / `meter_used` loses per-reading source, so a meter
+  answer from one head can correct another unit's or another source's reading
+  [HIGH].
+- `_watch_power()`'s stop threshold is now half the house's learned noise, but
+  D101 and `docs/architecture.md` still say half the unit's step [MEDIUM].
+
+These are publish blockers, not commit blockers. Architecture review also
+flagged the per-room ownership of house-wide meter learning; that is the same
+settled-labelling item and is left with it.
 
 ## Current task (25 Nov 2026) — boom-bust fix
 

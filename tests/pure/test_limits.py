@@ -493,7 +493,7 @@ class Guard(unittest.TestCase):
     def test_an_outdoor_unit_runs_one_way_for_the_room_furthest_from_its_band(self) -> None:
         """A multi-split cannot heat one room and cool another: the room
         further outside its band has the outdoor unit, and the room wanting
-        the other way rests (decision of 6 November 2026) [D020]."""
+        the other way rests [D020][D118]."""
         a, b = limits.RoomLimits(room("a", "shared")), limits.RoomLimits(room("b", "shared"))
         ea = limits.GuardEntry(a, step(a, p=proposed(SK.COOL, heads=(cmd(climate="climate.a"),))), ("shared",), {},
                                (), 0.4, 1.4)

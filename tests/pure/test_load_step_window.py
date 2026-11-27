@@ -57,6 +57,68 @@ class LoadStepWindow(unittest.TestCase):
             now += timedelta(seconds=30)
         self.assertIn("running", {s for _, s in seen}, f"compressor by cycle: {seen}")
 
+    def test_an_inverter_slowing_down_is_not_a_stop(self) -> None:
+        """A dry compressor drawing near its stopped level is still running
+        [D101]. The observer must not turn that drop into a stop, because the
+        plan then blocks dry for five minutes and the room drifts out."""
+        observer = observe.RoomObserver(_room())
+        lh = observe.LoadHistory()
+        for k in range(60):  # the house's noise before the run
+            lh.add(T0 - timedelta(seconds=30 * (60 - k)), 0.65 + (0.01, -0.01, 0.0, 0.02)[k % 4])
+        start_at = T0 + timedelta(minutes=2)
+        slow_at = T0 + timedelta(minutes=5)
+
+        def load_at(now: datetime) -> float:
+            if now < start_at:
+                return 0.65
+            if now < slow_at:
+                return 1.15
+            return 0.77  # 0.12 kW above the stopped level, inside half a step
+
+        seen: list[tuple[str, str]] = []
+        now = T0
+        while now <= T0 + timedelta(minutes=12):
+            snap = observer.build(
+                house=models.HouseConfig(house_load="sensor.load"), states=_states(now, "dry"), now=now,
+                choices=models.RoomChoices(), location=None, forecast=(), forecast_temperature_unit=None,
+                forecast_wind_unit=None, tariff=(), load_history=lh, commands={},
+                draw_kw={UNIT: 0.5},
+            )
+            seen.append((now.strftime("%H:%M:%S"), snap.heads[0].compressor.value))
+            lh.add(now, load_at(now))
+            now += timedelta(seconds=30)
+        self.assertEqual(seen[-1][1], "running", f"compressor by cycle: {seen}")
+
+    def test_a_real_stop_is_still_seen_at_the_stopped_level(self) -> None:
+        """A compressor that really stops is still seen [D101]."""
+        observer = observe.RoomObserver(_room())
+        lh = observe.LoadHistory()
+        for k in range(60):  # the house's noise before the run
+            lh.add(T0 - timedelta(seconds=30 * (60 - k)), 0.65 + (0.01, -0.01, 0.0, 0.02)[k % 4])
+        start_at = T0 + timedelta(minutes=2)
+        stop_at = T0 + timedelta(minutes=5)
+
+        def load_at(now: datetime) -> float:
+            if now < start_at:
+                return 0.65
+            if now < stop_at:
+                return 1.15
+            return 0.65
+
+        seen: list[tuple[str, str]] = []
+        now = T0
+        while now <= T0 + timedelta(minutes=12):
+            snap = observer.build(
+                house=models.HouseConfig(house_load="sensor.load"), states=_states(now, "dry"), now=now,
+                choices=models.RoomChoices(), location=None, forecast=(), forecast_temperature_unit=None,
+                forecast_wind_unit=None, tariff=(), load_history=lh, commands={},
+                draw_kw={UNIT: 0.5},
+            )
+            seen.append((now.strftime("%H:%M:%S"), snap.heads[0].compressor.value))
+            lh.add(now, load_at(now))
+            now += timedelta(seconds=30)
+        self.assertIn("running", {s for _, s in seen}, f"compressor by cycle: {seen}")
+        self.assertEqual(seen[-1][1], "stopped", f"compressor by cycle: {seen}")
 
 
 if __name__ == "__main__":

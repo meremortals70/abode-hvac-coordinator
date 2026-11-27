@@ -244,7 +244,7 @@ The same test is applied to six-hour forecasts over 14 days. Trust is published,
 - **Lowest continuous rate.** U\_min, one for cooling and one for heating, each on its own curve, is the rate of a 30-minute run without a stop held at or below the lowest rate offered at the time, with an effort asked in every minute; it replaces the last, up or down. The lowest rate offered is never below the curve's first point, which is used until a run is learned [D100]. A dry run is not a cooling run and says nothing of this floor: dry's sensible rate is its own share of the cooling curve [D108].
 - **Draw.** A start is a head put in cool, dry or heat from off or fan-only, or a compressor reported starting; a stop is a head put in off or fan-only from cool, dry or heat, or a compressor reported stopping. Neither needs the unit to report its compressor: the house load says whether it moved. When exactly one outdoor unit starts or stops and no other changes from 3 minutes before to 4 minutes after, the step in house load is its draw at that effort [D028]. The load before is its average over the 3 minutes before, after this unit's own last change; after a start, the average from the first reading that rose, since a compressor starts up to 3.3 minutes after its head is put in cool [Sim: the house's recorder, 7 November 2026]; after a stop, the average of what follows; each cut at this unit's next change. A step under three times the house power's own noise is its own movement, not a draw. That noise is learned from the house power's readings as the room sensor's is: from their second differences, taking the median, which a few real steps do not move (0.03 kW on the house's record) [Der]. No effort threshold applies: a unit reading its setpoint in whole degrees was still drawing 0.23 kW (decision of 8 November 2026). Between such efforts it is joined by straight lines; beyond them the nearest known value is used [Prop].
 
-**A metered unit's draw is measured, not inferred** [D110]. Where a meter is configured on the unit's circuit, its reading less the unit's resting level — the median of its recent readings below 0.15 kW, the fan with the compressor stopped — is the draw at the effort the one working head asks, and the house load is not consulted for that unit at all: two heads working at once cannot be told apart and that reading is skipped, as the house-load step skips it. Nothing is learned until the unit has been seen resting, because until then its fan would be counted as its compressor.
+**A metered unit's draw is measured, not inferred** [D110][D119][D120]. Where a meter is configured on the unit's circuit, its reading less that unit's learned resting level — the median of its own settled readings taken once every head on it has been off or in fan-only for 30 seconds — is the draw at the effort the one working head asks, and the house load is not consulted for that unit at all: two heads working at once cannot be told apart and that reading is skipped, as the house-load step skips it. Nothing is learned until the unit has been seen resting, because until then its fan would be counted as its compressor. The compressor state itself is not a fall into that band: the settled readings seed a stopped distribution, readings a frequency sensor or `hvac_action` label seed a running distribution, the learned draw starts the second one when it has no readings of its own, and the room's prediction error moves a wrongly labelled reading between them [D120]. The stopped level and both distributions belong to that unit alone: rooms with the same brand of head have different capacities and draws, so no watt value is shared between them.
 
 **Learning humidity.** A second, smaller filter of the same kind carries e and the figures h, q, the drying rate, the cooling response, the coil rebound and people's vapour while the room is occupied, each learned only from steps where it acts [D026][D060][D113][Prop]. It splits what its innovations show between the reading and the room as the heat filter does: R from the reading's second differences, the rest the room's own unforecast change in e [R17][R21]. A step whose inputs were stood in or unknown corrects e and teaches no figure [D074]. Taking the whole miss as sensor noise learned 6.5 hPa² in the house's history and left the estimate 2 hPa or more from the room's vapour pressure on a quarter of its steps; with the split, the mean gap is 0.06 hPa [Sim: the house's replay].
 
@@ -460,7 +460,7 @@ Whether the compressor ran decides which rate the filter is told the unit delive
 | --- | --- |
 | 0. The head is off or in fan-only | Not running, whatever a frequency sensor says: one sensor is often chosen for every head on an outdoor unit and reads another head's compressor [D025] |
 | 1. Compressor frequency | Running above 0 Hz [Prop] |
-| 2. A meter on the unit's circuit | Running at or above 0.15 kW: one meter per isolator switch, and an isolator feeds one compressor, so the reading is that compressor's whichever head asks [D110] |
+| 2. A meter on the unit's circuit | The unit learns a stopped distribution from settled readings taken once every head on it has been off or in fan-only for 30 seconds, and a running distribution from readings a frequency sensor or `hvac_action` labels; the learned draw starts the second when it has none. A reading is weighed against both as a log likelihood ratio, and the meter is silent unless one wins decisively. One meter per isolator switch, and an isolator feeds one compressor, so the reading is that compressor's whichever head asks. The heat filter's normalized innovation says when an answer was wrong; that reading moves to the other distribution and stays as learning. Until three stopped readings exist the meter cannot say and the next rung answers [D110][D119][D120] |
 | 3. `hvac_action` | Cooling, heating or drying is running; idle, fan or off is not [D025] |
 | 4. House power | Off or fan-only is not running (row 0). In any other mode the house power is watched: a rise of the step (half the unit's learned draw, never under three times the house power's learned noise; that alone before any draw is learned [Der]) in its average over the last minute against its median over the 3 minutes before is the compressor starting, and that median is where the power stands with it stopped; a fall to within half a step of that is it stopping. A fall that stays above it is an inverter slowing near its setpoint, not a stop. A head put to work from off or fan-only starts stopped. A state it finds teaches no draw, since it is dated after the change [D101][D028] |
 | 5. Unknown | Not learned from; the trace says so [Prop]. In a mode that runs the compressor (cool, dry, heat) it counts as running wherever the component decides what to do: the power budget and the Enforced turn-off, the plan, the day's cost, the short-cycle guard and an opening's grace [D028] |
@@ -654,7 +654,10 @@ BUILD SNAPSHOT, for one room, from the raw states the coordinator hands over:
       0. the head off or in fan-only   not running (a frequency sensor
                                        may be another head's)         [D025]
       1. frequency sensor MEASURED     running if above 0 Hz          [Prop]
-      2. the unit's meter MEASURED    running at or above 0.15 kW   [D110]
+      2. the unit's meter MEASURED    weighed against this unit's own
+                                       learned stopped and running
+                                       distributions; silent unless
+                                       the odds are decisive           [D120]
       3. hvac_action reported          running if cooling, heating or
                                        drying; not if idle, fan or off [D025]
       4. house power (above)           started or stopped; a head put
@@ -1441,7 +1444,7 @@ positions, and the reason for each
 
 ### Module 7 · Limits
 
-Limits decides what may reach the unit. It applies the same way whichever controller is in charge, and nothing in it is ever traded [D034][Prop].
+Limits decides what may reach the unit. It applies the same way whichever controller is in charge. It trades no comfort or money; its one allocation is which room keeps a shared compressor when rooms on it want opposite ways, and that reads the band distances each room's plan already priced [D118][D034][Prop].
 
 **What it does:**
 
@@ -1449,7 +1452,7 @@ Limits decides what may reach the unit. It applies the same way whichever contro
 - **An empty room is off,** with a warning first only where someone can hear it [D012][D071][D082].
 - **An open door or window:** nothing new starts; after the room's grace, with warnings, the unit stops [D050]. A stop that the plan itself decides on, because the opening is ventilating the room better than the unit can, waits out the minimum run like any other [D105].
 - **A missing reading** leaves the unit alone and names what is missing [D018].
-- **The unit's own limits:** only what it advertised at setup is sent [D024][D048], and the short-cycle guard counts per outdoor unit [D016][D020]. An outdoor unit runs one way at a time: a multi-split cannot heat one room and cool another, so where rooms on it want opposite ways the room furthest outside its band has it and the others rest; and a reversal counts as a stop and a start (decision of 6 November 2026). While a unit is left alone, the guard follows its compressor as it is seen to run, both in whether the outdoor unit is wanted and in its state, so a start made by hand counts when control comes back and lets another room on the unit rest; and its heads as they run are the command a held stop keeps them on, so a start made by hand runs its 10 minutes [D016][D020][D089].
+- **The unit's own limits:** only what it advertised at setup is sent [D024][D048], and the short-cycle guard counts per outdoor unit [D016][D020]. An outdoor unit runs one way at a time: a multi-split cannot heat one room and cool another, so where rooms on it want opposite ways the room furthest outside its band has it and the others rest [D118]; and a reversal counts as a stop and a start [D016]. While a unit is left alone, the guard follows its compressor as it is seen to run, both in whether the outdoor unit is wanted and in its state, so a start made by hand counts when control comes back and lets another room on the unit rest; and its heads as they run are the command a held stop keeps them on, so a start made by hand runs its 10 minutes [D016][D020][D089].
 - **Tariff constraints** are held absolutely [D034].
 - **Tells Control** whenever it changed or held the step, so the integral holds [D054].
 
@@ -1529,7 +1532,7 @@ EVERY CYCLE, per room, given the proposed step; the first that applies wins:
       ONE WAY: rooms on it wanting opposite ways (cooling or dry against
       heating): the room furthest outside its band, then furthest from
       its centre, has it; the rooms wanting the other way rest
-                                    [D020] (decision of 6 November 2026)
+                                    [D020][D118]
       A REVERSAL is a stop and a start: the run in one way keeps its 10
       minutes, then the unit rests its 5 before the other way      [D016]
 

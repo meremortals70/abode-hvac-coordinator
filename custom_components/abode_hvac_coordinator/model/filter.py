@@ -56,7 +56,7 @@ from ..linalg import (
     subtract,
     symmetrise,
 )
-from ..models import CompressorState, Snapshot, ValueTag
+from ..models import CompressorSource, CompressorState, Snapshot, ValueTag
 from .physics import (
     CURVE_POINTS,
     HISTORY_MIN,
@@ -110,6 +110,11 @@ class MinuteSample:
     opening: float = 0.0
     # the room was occupied for this minute: people add vapour [D113]
     occupied: bool = False
+    # the unit meter readings this minute, and whether one of them answered
+    # the compressor question: the room uses its own prediction error to
+    # correct a meter that said the wrong thing [D120]
+    meter: tuple[tuple[str, float], ...] = ()
+    meter_used: bool = False
 
 
 def minute_sample(snapshot: Snapshot, local_hour: float) -> MinuteSample:
@@ -154,6 +159,9 @@ def minute_sample(snapshot: Snapshot, local_hour: float) -> MinuteSample:
         compressor_known=known,
         compressor_running=running,
         opening=1.0 if any(f.value is True for f in snapshot.openings) else 0.0,
+        meter=tuple((h.outdoor_unit, h.power.value) for h in snapshot.heads
+                    if h.power.tag is ValueTag.MEASURED and h.power.value is not None),
+        meter_used=any(h.compressor_source is CompressorSource.METER for h in snapshot.heads),
     )
 
 
@@ -172,6 +180,9 @@ class FilterStep:
     # every minute's compressor state was known: an hour counts as resting
     # only when each of its steps was known and stopped (the trust check)
     compressor_known: bool = True
+    # the surprise divided by the variance the model expected before the
+    # reading: the meter's model uses this to say when it was wrong [D120]
+    normalized_innovation: float | None = None
 
 
 def start_state(t0: float) -> list[float]:
@@ -454,6 +465,7 @@ class HeatFilter:
         self.z, self.p, self.u = base.z, symmetrise(p_minus), base.u_end
         predicted = self.z[I_T]
         innovation: float | None = None
+        nis: float | None = None
         reading = minutes[-1].reading
         if blocked is None and reading is not None:
             # the reading always tells the filter where the room is; the
@@ -463,7 +475,9 @@ class HeatFilter:
             # unknown: a whole night in the living room's history
             learn = reason is None
             acts = acting(minutes, history) if learn else state_only()
+            expected_var = p_minus[I_T][I_T] + (self.noise or 0.0)
             innovation = self._correct(reading, acts, learn=learn)
+            nis = innovation * innovation / expected_var if expected_var > 0.0 else None
             if learn:
                 self.last_correction = now
         if not (is_finite(self.p) and all(math.isfinite(x) for x in self.z) and math.isfinite(self.u)):
@@ -472,7 +486,7 @@ class HeatFilter:
                                 inputs, base.u_path, ran, known)
         else:
             result = FilterStep(now, predicted, innovation is not None and reason is None, reason, innovation, inputs,
-                                base.u_path, ran, known)
+                                base.u_path, ran, known, normalized_innovation=nis)
         self.recent.append(result)
         return result
 

@@ -329,7 +329,7 @@ class _Outdoor:
 def band_distances(index: float | None, low: float | None, high: float | None) -> tuple[float, float]:
     """How far an index is outside its band (0 inside), and from its
     centre: the order in which an outdoor unit serves rooms wanting
-    opposite ways (decision of 6 November 2026). Nothing known: 0, 0."""
+    opposite ways [D118]. Nothing known: 0, 0."""
     if index is None or low is None or high is None:
         return 0.0, 0.0
     return max(low - index, index - high, 0.0), abs(index - (low + high) / 2.0)
@@ -370,7 +370,7 @@ class GuardEntry:
     observed_heads: tuple[HeadCommand, ...] = ()
     # how far the room's index is outside its band now (0 inside), and from
     # its centre: which room an outdoor unit serves when rooms on it want
-    # opposite ways (decision of 6 November 2026)
+    # opposite ways [D118]
     outside: float = 0.0
     from_centre: float = 0.0
     # per outdoor unit, the compressor as its heads see it [D110]: whether
@@ -515,8 +515,7 @@ class HouseGuard:
         """An outdoor unit runs one way at a time: a multi-split cannot heat
         one room and cool another. Where rooms on it want opposite ways, the
         room furthest outside its band (then furthest from its centre) has
-        it, and the rooms wanting the other way rest [D020] (decision of 6
-        November 2026)."""
+        it, and the rooms wanting the other way rest [D020][D118]."""
         wanting = [e for e in rooms if _wanted_way(e, unit) != 0]
         if len({_wanted_way(e, unit) for e in wanting}) < 2:
             return

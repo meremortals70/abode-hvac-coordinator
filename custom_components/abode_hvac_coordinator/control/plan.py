@@ -218,7 +218,7 @@ def candidate_actions(inp: PlanInputs, u_min: float, u_min_heat: float | None = 
     u_min is the cooling floor, which cool runs down to; heating has its own
     floor on its own curve (u_min_heat; u_min where not given) [D100]. Dry
     runs on dry's own curve, from its first step to its top [D109].
-    Dry is offered only while the room is humid enough to need it [D103]."""
+    Dry is offered only where the moisture model can price it [D103]."""
     fig = figures(inp.heat.z)
     blinds: list[bool | None] = [None, True, False] if inp.blind_control else [None]
     out: list[PlanAction] = []
