@@ -480,10 +480,6 @@ class Availability:
                 self.log("%s: %s can be read again", self.room.name, entity)
         return changes
 
-    @property
-    def lost(self) -> frozenset[str]:
-        return frozenset(self._lost)
-
     def keep_only(self, required: set[str]) -> None:
         """WHEN the room is edited: forget a lost reading it no longer needs."""
         self._lost &= required

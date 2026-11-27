@@ -52,10 +52,10 @@ class Basics(unittest.TestCase):
         with self.assertRaises(ValueError):
             la.symmetrise([[1.0, 2.0]])
 
-    def test_outer_column_row_symmetrise(self) -> None:
+    def test_outer_transpose_row_symmetrise(self) -> None:
         self.assertEqual(la.outer([1.0, 2.0], [3.0, 4.0]), [[3.0, 4.0], [6.0, 8.0]])
         p = [[1.0, 2.0], [4.0, 5.0]]
-        self.assertEqual(la.column(p, 1), [2.0, 5.0])
+        self.assertEqual(la.transpose(p)[1], [2.0, 5.0])
         r = la.row(p, 0)
         r[0] = 99.0
         self.assertEqual(p[0][0], 1.0)
@@ -71,7 +71,7 @@ class Basics(unittest.TestCase):
         close(self, fpft, la.transpose(fpft), 1e-9)
         # P - K (row T of P) with K = column T of P / S keeps P symmetric
         s = p[0][0] + 0.1
-        k = [x / s for x in la.column(p, 0)]
+        k = [x / s for x in la.transpose(p)[0]]
         updated = la.subtract(p, la.outer(k, la.row(p, 0)))
         close(self, updated, la.transpose(updated), 1e-9)
         self.assertTrue(la.is_finite(updated))

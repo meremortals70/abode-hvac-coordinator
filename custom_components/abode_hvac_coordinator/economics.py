@@ -570,11 +570,6 @@ def room_economics(
 # --------------------------------------------------------------------------
 
 
-def battery_power(load_kw: float, solar_kw: float, grid_import_kw: float) -> float:
-    """Battery power = house load - solar - grid, for display [Der]."""
-    return load_kw - solar_kw - grid_import_kw
-
-
 def grid_evidence(load_kw: float, solar_kw: float, charge_fell: bool, grid_reading_w: float) -> bool | None:
     """At a moment when house load - solar is above 0.2 kW and the battery
     charge has not fallen over 5 minutes, the house must be importing, so

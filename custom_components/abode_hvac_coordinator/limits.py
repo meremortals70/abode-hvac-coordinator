@@ -201,11 +201,11 @@ class RoomLimits:
         """An open door or window: nothing new is started; after the
         room's grace, with warnings, the unit stops [D050].
 
-        An opening opened while the unit is cooling stops it through the
-        plan, not here: the model's forecast carries the opening as it is
-        (a + v o), so the next plan rests when the room is being ventilated
-        better than the unit can cool it [D105]. The stop is held to the
-        minimum run like any other, which is the short-cycle guard."""
+        Only an opening to the outdoors carries air into the heat balance
+        (a + v o) [D105]. An interior door still stops the unit here after
+        its grace, with warnings, but never carries outdoor air or advises
+        free cooling [D050][D111]. The stop is held to the minimum run by
+        the short-cycle guard."""
         # a door or window: to the outdoors, or to another room. Either being
         # open holds the unit to its grace and then stops it [D050]; only the
         # ones to the outdoors carry air, which is the vent term's business and

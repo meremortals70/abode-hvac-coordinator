@@ -37,6 +37,8 @@ from ..const import (
     REVERSAL_REST_STEPS,
     WINDOW_FACINGS,
 )
+from ..hci import index_from_e
+from ..hci import vapour_pressure as _vp
 from ..linalg import add, diagonal, sandwich
 from ..model.filter import FilterStep, HeatFilter
 from ..model.humidity import H_E, HumidityFilter, moisture_figures
@@ -64,7 +66,6 @@ from ..models import (
 from ..observe import clear_sky_fraction
 from ..sun import SunOnWindow, sun_on_window, sun_position
 
-_E_COEFF, _OFFSET = 0.33, 4.00  # hci.py, Steadman [R2][D010]
 _REBOUND_STEPS = round(COIL_REBOUND_S / 300.0)
 _POINT_H = STEP_H
 
@@ -384,16 +385,6 @@ def _fixed(inp: PlanInputs, opening: float | None = None) -> _Fixed:
     )
 
 
-def _vp(t: float, rh: float) -> float:
-    return rh / 100.0 * 6.105 * math.exp(17.27 * t / (237.7 + t))
-
-
-def _allowed_first(inp: PlanInputs, action: PlanAction, can_carry_on: bool = True) -> bool:
-    """What step 0 may not do, from the state now [D016][D073]. Later steps
-    are half an hour apart, longer than the shortest run and rest."""
-    return _first_bar(inp, action, can_carry_on) is None
-
-
 def _first_bar(inp: PlanInputs, action: PlanAction, can_carry_on: bool = True) -> str | None:
     """Why step 0 may not be this action, or None when it may [D016][D073].
 
@@ -459,7 +450,7 @@ def _observed_gap_change(inp: PlanInputs, band: BandPoint) -> float | None:
 
     def index(step: FilterStep) -> float:
         reading = step.predicted_t + (step.innovation or 0.0)
-        return reading + _E_COEFF * inp.e_now - _OFFSET
+        return index_from_e(reading, inp.e_now)
 
     return _gap(index(steps[-1]), band) - _gap(index(steps[0]), band)
 
@@ -480,7 +471,7 @@ def _rest_recovers(start: _Node, inp: PlanInputs, fx: _Fixed, w: float) -> bool:
     is heading back, which is what D102 asks (Jason, 9 November 2026:
     "if after a rest cycle it is not heading back into band then decide").
     """
-    index_now = start.t + _E_COEFF * start.e - _OFFSET
+    index_now = index_from_e(start.t, start.e)
     band_now = inp.bands[0]
     if _gap(index_now, band_now) == 0.0:
         return True
@@ -695,7 +686,7 @@ def _extend(
             n.e = target + (n.e - target) * math.exp(-fx.h * _POINT_H)
         if n.rebound > 0:
             n.rebound -= 1
-        hci = t + _E_COEFF * n.e - _OFFSET  # the index, T + 0.33 e - 4.00 [D010]
+        hci = index_from_e(t, n.e)  # the index, T + 0.33 e - 4.00 [D010]
         band = inp.bands[i]
         # e is carried as a vapour pressure, so the index moves one for one
         # with T here; the margin is held to half the band's half-width, so
@@ -763,10 +754,4 @@ def path_now(plan: Plan, when: datetime, t_now: float) -> tuple[float, float]:
             slope = (temps[k] - temps[k - 1]) / (span / 3600.0)
             return temps[k - 1] + f * (temps[k] - temps[k - 1]), slope
     return temps[-1], 0.0
-
-
-def curve_rates(heat: HeatFilter, direction: int) -> list[float]:
-    """The learned curve's rates in one direction, C/h."""
-    fig = figures(heat.z)
-    return curve_values(fig.cool_steps if direction > 0 else fig.heat_steps)
 

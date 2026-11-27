@@ -543,11 +543,6 @@ class Plan:
     def first(self) -> PlanAction:
         return self.actions[0]
 
-    @property
-    def total_cost(self) -> float:
-        return self.comfort_cost + self.energy_cost + self.start_cost
-
-
 @dataclass(frozen=True, slots=True)
 class PidTerms:
     """The PID's working, for the trace."""

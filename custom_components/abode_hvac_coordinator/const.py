@@ -180,7 +180,6 @@ CLEAR_SKY_FLOOR: Final = 0.2  # [Set]
 CLEAR_SKY_CLOUD_LIMIT: Final = 90.0  # % [Set]
 CLEAR_SKY_UV_DIVISOR: Final = 8.0  # [Set]
 NO_STEP_ADVERTISED: Final = 0.1  # a unit that advertises no step: tenths [D051]
-RANGE_ONLY_HALF_SPAN_C: Final = 1.0  # range-only unit gets setpoint +-1.0 [D024]
 
 # --------------------------------------------------------------------------
 # Observe (Module 1)
@@ -236,7 +235,6 @@ METER_MODEL_DRAW_SD_FRACTION: Final = 0.25
 # --------------------------------------------------------------------------
 # Model (Module 2, Section 4.2-4.3)
 # --------------------------------------------------------------------------
-FILTER_STATE_SIZE: Final = 34  # 25 [Prop], + delay and lag (27 Oct 2026), + vent [D105], + dry's curve [D109]
 FILTER_START_FIGURES: Final[dict[str, float]] = {  # [Prop][Sim]
     "a": 0.2,
     "b": 0.2,

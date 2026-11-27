@@ -1,9 +1,10 @@
 """The only matrix arithmetic the component needs (Section 9) [Der][R18].
 
 Matrices are lists of rows of floats; vectors are lists of floats. The
-largest matrix is the heat filter's 27 x 27 uncertainty. Nothing needs
-more than multiplying, transposing, an outer product and a 2 x 2
-exponential and inverse, so no external package is used.
+largest matrix is the heat filter's 34 x 34 state uncertainty
+(`physics.STATE_SIZE`; [D105][D109]). Nothing needs more than multiplying,
+transposing, an outer product and a 2 x 2 exponential and inverse, so no
+external package is used.
 """
 
 from __future__ import annotations
@@ -84,11 +85,6 @@ def symmetrise(p: Matrix) -> Matrix:
     if n != m:
         raise ValueError(f"cannot symmetrise a {n}x{m} matrix")
     return [[(p[i][j] + p[j][i]) / 2.0 for j in range(n)] for i in range(n)]
-
-
-def column(a: Matrix, j: int) -> Vector:
-    """Column j of A."""
-    return [row[j] for row in a]
 
 
 def row(a: Matrix, i: int) -> Vector:

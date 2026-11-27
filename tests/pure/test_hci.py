@@ -69,24 +69,6 @@ class BlindTransmission(unittest.TestCase):
         self.assertAlmostEqual(hci.blind_transmission(0.06), 0.15 + 0.85 * 0.06, places=12)
 
 
-class Slope(unittest.TestCase):
-    def test_slope_matches_numerical_derivative(self) -> None:
-        for t in (5.0, 18.0, 27.0, 40.0):
-            for rh in (20.0, 60.0, 100.0):
-                h = 1e-5
-                num = (hci.comfort_index(t + h, rh) - hci.comfort_index(t - h, rh)) / (2 * h)
-                self.assertAlmostEqual(hci.index_slope(t, rh), num, places=6)
-
-    def test_slope_bound_of_section_4_1(self) -> None:
-        # above 1 everywhere, at most 2.29 on 5-40 C (at 40 C and 100 %)
-        self.assertAlmostEqual(hci.index_slope(40.0, 100.0), 2.29036, places=4)
-        for t10 in range(50, 401):
-            for rh in (0.0, 50.0, 100.0):
-                s = hci.index_slope(t10 / 10.0, rh)
-                self.assertGreaterEqual(s, 1.0)
-                self.assertLessEqual(s, 2.2904)
-
-
 class TemperatureForIndex(unittest.TestCase):
     def test_solves_within_tolerance(self) -> None:
         for wanted in (18.0, 22.5, 25.5, 30.0, 40.0):
@@ -97,8 +79,8 @@ class TemperatureForIndex(unittest.TestCase):
 
     def test_seventeen_halvings_suffice(self) -> None:
         # 17 halvings leave the midpoint within 35 / 2^18 C of the answer;
-        # at a slope of at most 2.29 that is within 0.0004 of the index
-        self.assertLess(35.0 / 2**18 * hci.index_slope(40.0, 100.0), 0.001)
+        # at a slope of at most 2.29 [Der] that is within 0.0004 of the index
+        self.assertLess(35.0 / 2**18 * 2.29, 0.001)
 
     def test_held_at_either_end(self) -> None:
         low = hci.temperature_for_index(-20.0, 50.0)

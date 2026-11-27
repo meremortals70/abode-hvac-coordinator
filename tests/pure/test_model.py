@@ -196,9 +196,6 @@ class Physics(unittest.TestCase):
         # steady state for a unit rate U = 1: A x = -[-1, 0]
         x = la.mat_vec(la.inverse_2x2(a), [1.0, 0.0])
         self.assertAlmostEqual(abs(x[0]), physics.steady_gain_h(fig), places=12)
-        fast, slow = physics.time_constants_h(fig)
-        self.assertGreater(slow, fast)
-        self.assertGreater(fast, 0.0)
 
 
 def reading_sample(reading: float | None = 24.0, *, known: bool = True, running: bool = False,
@@ -1097,7 +1094,7 @@ class TrustTests(unittest.TestCase):
         self.assertEqual(len(t.six_hour_errors), 1)
         self.assertFalse(t.six_hour_trusted)
         t.end_of_day("2026-01-16")
-        self.assertEqual(t.six_hour_trusted_days(), 0)
+        self.assertEqual(list(t.six_hour_days), [("2026-01-16", False)])
 
     def test_weekly_and_round_trip(self) -> None:
         t = trust_mod.Trust()

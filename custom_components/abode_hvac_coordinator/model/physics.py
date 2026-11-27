@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from ..const import UNIT_DELAY_RANGE_MIN, UNIT_LAG_RANGE_MIN
 from ..linalg import (
     Matrix,
-    eigenvalues_2x2,
     expm_2x2,
     identity,
     inverse_2x2,
@@ -46,7 +45,7 @@ I_DELAY = 26  # the unit's delay, minutes
 I_LN_VENT = 27  # the opening's coupling to outdoors, as a logarithm [D105]
 I_DRY = 28  # dry's curve 1..6 at 28..33, the steps as logarithms [D109]
 CURVE_POINTS = 6
-STATE_SIZE = 34
+STATE_SIZE = 34  # 25 [Prop], + delay and lag (27 Oct 2026), + vent [D105], + dry's curve [D109]
 
 MINUTE_H = 1.0 / 60.0
 STEP_H = 5.0 / 60.0
@@ -288,13 +287,6 @@ def exact_step(fig: Figures, dt_h: float = STEP_H, opening: float = 0.0) -> Exac
     phi = expm_2x2(a, dt_h)
     gam = multiply(multiply(inverse_2x2(a), subtract(phi, identity(2))), b_matrix(fig, opening))
     return ExactStep(phi, gam)
-
-
-def time_constants_h(fig: Figures, opening: float = 0.0) -> tuple[float, float]:
-    """The room's fast and slow time constants, hours: the reciprocals of
-    A's eigenvalues, which are real, distinct and negative (4.2)."""
-    l1, l2 = eigenvalues_2x2(a_matrix(fig, opening))
-    return -1.0 / l2, -1.0 / l1
 
 
 def steady_gain_h(fig: Figures, opening: float = 0.0) -> float:

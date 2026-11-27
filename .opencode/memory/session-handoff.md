@@ -2,6 +2,30 @@
 
 > Last updated: 27 Nov 2026
 
+## Current task (27 Nov 2026) — #39 cleanup, local commit
+
+The user said to get on with #39 after the D120 commit. This is cleanup only:
+no behaviour change, version bump, changelog entry, push or release.
+
+Deleted: `RANGE_ONLY_HALF_SPAN_C`, `FILTER_STATE_SIZE`, `curve_rates`,
+`_allowed_first`, `battery_power`, `index_slope`, `linalg.column`,
+`time_constants_h`, `six_hour_trusted_days`, `Plan.total_cost` and
+`Availability.lost`. `control/plan.py` now imports `index_from_e` and
+`vapour_pressure as _vp` from `hci.py`; its private `_E_COEFF`, `_OFFSET` and
+`_vp` are gone. Stale comments fixed in `limits.py`, `linalg.py` and
+`control/__init__.py`. The comment moved to `physics.STATE_SIZE` is the
+surviving source of the state size, not a duplicate.
+
+`tests/pure/test_issue39.py` was written first and failed on the old tree; it
+now passes. Tests that only covered deleted helpers were removed or rewritten
+(`test_hci`, `test_linalg`, `test_model`, `test_economics`, `test_control`,
+`test_evidence`, `tests/ha/test_cycle`).
+
+Checks: ruff clean, `git diff --check` clean, pure 622 OK, sim 3 OK (527 s),
+HA 143 OK. Committed locally on `main`; no push, publish or release. #40-#42
+remain open. The D120 review findings recorded below still gate a GitHub
+publish, not this local commit.
+
 ## Current task (27 Nov 2026) — the meter feeds the model, not a rule [D120]
 
 The user rejected D119's learned watt band: the meter must seed the model,

@@ -544,10 +544,6 @@ class Grid(unittest.TestCase):
         g.observe(T0 + 3 * H, grid_kw=0.0, in_no_import_window=False, **common)
         self.assertIsNone(g.import_repair_kwh)
 
-    def test_battery_power(self) -> None:
-        self.assertAlmostEqual(eco.battery_power(2.0, 3.0, -0.5), -0.5)
-
-
 class Demand(unittest.TestCase):
     def test_split_by_overlap(self) -> None:
         intervals = [iv(0, 1, 0.1), iv(1, 2, 0.2)]

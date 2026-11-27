@@ -65,19 +65,19 @@ def blind_transmission(open_fraction: float | None) -> float:
     return BLIND_CLOSED_TRANSMISSION + (1.0 - BLIND_CLOSED_TRANSMISSION) * open_fraction
 
 
+def index_from_e(t_c: float, e_hpa: float) -> float:
+    """HCI from a dry bulb and a vapour pressure [D010][R2][D055]."""
+    return t_c + _E_COEFF * e_hpa - _OFFSET
+
+
 def comfort_index(t_c: float, rh: float) -> float:
     """The room's comfort index, HCI = T + 0.33 e - 4.00 [D010][R2][D055]."""
-    return t_c + _E_COEFF * vapour_pressure(t_c, rh) - _OFFSET
+    return index_from_e(t_c, vapour_pressure(t_c, rh))
 
 
 def outdoor_apparent_temperature(t_c: float, rh: float, wind_ms: float) -> float:
     """AT_out = T + 0.33 e - 0.70 w - 4.00, wind in m/s [D010][R2]."""
     return t_c + _E_COEFF * vapour_pressure(t_c, rh) - _WIND_COEFF * wind_ms - _OFFSET
-
-
-def index_slope(t_c: float, rh: float) -> float:
-    """dHCI/dT at fixed RH = 1 + 0.33 e 17.27 x 237.7 / (237.7 + T)^2 [Der]."""
-    return 1.0 + _E_COEFF * vapour_pressure(t_c, rh) * _A * _B / (_B + t_c) ** 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,8 +93,8 @@ def temperature_for_index(wanted: float, rh: float) -> SolvedTemperature:
 
     Halving from 5 C to 40 C until the index is within 0.001 of wanted.
     The index rises with T at fixed RH, and its slope on that interval is
-    at most about 2.3, so 17 halvings always suffice; the limit of 60 is
-    never reached (Section 4.1).
+    at most about 2.3 [Der], so 17 halvings always suffice; the limit of 60
+    is never reached (Section 4.1).
     """
     low, high = INDEX_SOLVE_LOW_C, INDEX_SOLVE_HIGH_C
     if comfort_index(low, rh) > wanted:

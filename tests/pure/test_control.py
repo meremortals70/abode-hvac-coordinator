@@ -520,18 +520,18 @@ class FirstStep(unittest.TestCase):
         cool = models.PlanAction(SK.COOL, 2.0, None)
         running = {"compressor_running": True, "last_kind": SK.COOL,
                    "running_since": NOW - timedelta(minutes=30)}
-        self.assertFalse(plan._allowed_first(inputs(**running), heat_a))
-        self.assertTrue(plan._allowed_first(inputs(**running), cool))
-        self.assertTrue(plan._allowed_first(inputs(**{**running, "last_kind": SK.DRY}), cool))
+        self.assertIsNotNone(plan._first_bar(inputs(**running), heat_a))
+        self.assertIsNone(plan._first_bar(inputs(**running), cool))
+        self.assertIsNone(plan._first_bar(inputs(**{**running, "last_kind": SK.DRY}), cool))
 
     def test_minimum_rest_and_run(self) -> None:
         cool = models.PlanAction(SK.COOL, 2.0, None)
         rest = models.PlanAction(SK.REST, 0.0, None)
-        self.assertFalse(plan._allowed_first(inputs(stopped_since=NOW - timedelta(minutes=4)), cool))
-        self.assertTrue(plan._allowed_first(inputs(stopped_since=NOW - timedelta(minutes=5)), cool))
+        self.assertIsNotNone(plan._first_bar(inputs(stopped_since=NOW - timedelta(minutes=4)), cool))
+        self.assertIsNone(plan._first_bar(inputs(stopped_since=NOW - timedelta(minutes=5)), cool))
         running = {"compressor_running": True, "last_kind": SK.COOL}
-        self.assertFalse(plan._allowed_first(inputs(running_since=NOW - timedelta(minutes=9), **running), rest))
-        self.assertTrue(plan._allowed_first(inputs(running_since=NOW - timedelta(minutes=10), **running), rest))
+        self.assertIsNotNone(plan._first_bar(inputs(running_since=NOW - timedelta(minutes=9), **running), rest))
+        self.assertIsNone(plan._first_bar(inputs(running_since=NOW - timedelta(minutes=10), **running), rest))
 
 
 class Plans(unittest.TestCase):

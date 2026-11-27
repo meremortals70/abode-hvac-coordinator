@@ -1,8 +1,9 @@
 """Module 5, Control: one room's controllers and the arbiter (Section 6).
 
-RoomControl holds the plan in force, the PID, the learned controller and
-the arbiter together. Its methods only call them in the order the cycle
-needs; every decision is in the part it belongs to.
+RoomControl sequences the plan, the PID, the learned controller and the
+arbiter, and owns the cycle's held state: the plan in force, the start
+temperature and the last running kind [D106]. Thermal, comfort, economic
+and guard decisions stay in their own modules.
 """
 
 from __future__ import annotations

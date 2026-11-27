@@ -8,6 +8,13 @@ Maintain and extend the Abode HVAC Coordinator Home Assistant custom integration
 
 ## Active work
 
+- **27 Nov 2026 — #39 cleanup done, local commit only.** All eleven dead
+  constants/helpers named in the issue are gone, `control/plan.py` now imports
+  `index_from_e` and `vapour_pressure` from `hci.py`, and the three stale
+  comments are corrected. `tests/pure/test_issue39.py` failed before and passes
+  after. No behaviour change, version bump, changelog entry, push or release.
+  Checks: ruff clean, diff clean, pure 622 OK, sim 3 OK, HA 143 OK. #40-#42
+  remain open; the D120 review findings stay on the publish gate.
 - **27 Nov 2026 — the meter feeds the model, not a watt rule [D120], built,
   unchecked in the house.** The user rejected D119's learned band outright:
   "it is not a fucking rule it is feeding the model and being able to correct

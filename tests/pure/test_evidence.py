@@ -350,7 +350,6 @@ class LostAndRegained(unittest.TestCase):
             self.assertEqual(a.update({"sensor.t": True, "climate.a": True}), [])
             self.assertEqual(a.update({"sensor.t": False, "climate.a": True}), [("sensor.t", True)])
             self.assertEqual(a.update({"sensor.t": False, "climate.a": True}), [])
-            self.assertEqual(a.lost, frozenset({"sensor.t"}))
             self.assertEqual(a.update({"sensor.t": True, "climate.a": True}), [("sensor.t", False)])
             self.assertEqual(a.update({"sensor.t": True, "climate.a": True}), [])
         self.assertEqual(len(cm.records), 2)

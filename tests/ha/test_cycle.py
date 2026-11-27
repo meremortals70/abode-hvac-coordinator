@@ -1552,7 +1552,7 @@ async def test_editing_a_room_keeps_what_its_modules_remember(
             run.act is act) == (True, True, True, True, True)
     assert run.limits.room is run.config and run.act.room is run.config
     assert run.limits.last_running == running  # what the guard keeps the room on
-    assert run.availability.lost == frozenset()  # forgotten: the room no longer has it
+    assert run.availability.update({"sensor.gone": True}) == []  # forgotten: the room no longer has it
 
 
 async def test_the_models_heavy_steps_run_on_a_copy(

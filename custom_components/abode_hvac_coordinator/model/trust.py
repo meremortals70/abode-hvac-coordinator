@@ -78,13 +78,8 @@ class Trust:
             self.six_hour_errors.popleft()
 
     def end_of_day(self, day: str) -> None:
-        """At midnight: whether the model had six-hour trust that day, for
-        the arbiter's 14 days (4.9)."""
+        """At midnight: keep whether the model had six-hour trust that day."""
         self.six_hour_days.append((day, self.six_hour_trusted))
-
-    def six_hour_trusted_days(self) -> int:
-        """How many of the last 14 days ended with six-hour trust."""
-        return sum(1 for _, ok in self.six_hour_days if ok)
 
     def _add_week(self, now: datetime, error: float) -> None:
         """EVERY WEEK: the week's average one-hour error, for the scorecard."""
