@@ -33,7 +33,14 @@ comfort = load("comfort")
 RH = 55.0  # the band's reference humidity at the start of the simulation
 
 
-def run(days: int, seed: int = 3) -> list[dict[str, float]]:
+def run(days: int, seed: int = 3, policy: Any = None, record: Any = None) -> list[dict[str, float]]:
+    """Drive the whole-degree room for `days` days; one dict a day.
+
+    With ``policy`` given, the policy chooses among the actions the minimum
+    run and rest allow, instead of the plan: policy(inp, allowed) returns one
+    PlanAction, and the path it is held on is that action's own forecast from
+    plan.evaluate_actions, so the PID treats it exactly as it treats the
+    plan's choice (4.9)."""
     sim = SimRoom(seed=seed, external=True, moisture=True)
     band = (hci.comfort_index(21.5, RH), hci.comfort_index(24.5, RH))
     room = models.RoomConfig("sim", "Sim", (models.HeadConfig("climate.sim"),), "s.t", "s.rh", band, band, band)
@@ -73,7 +80,19 @@ def run(days: int, seed: int = 3) -> list[dict[str, float]]:
                 occupied=occupied,
             )
             fig = physics.figures(rm.heat.z)
-            ctl.replan(inp, pid.gains(fig, rm.heat.delay_min, rm.heat.lag_min, pid.actuation_minutes(0.1)))
+            gains = pid.gains(fig, rm.heat.delay_min, rm.heat.lag_min, pid.actuation_minutes(0.1))
+            if policy is None:
+                ctl.replan(inp, gains)
+            else:
+                # the policy chooses among the actions the minimum run and rest
+                # allow; the plan is not asked, so the choice is the policy's
+                # and the path the PID holds is that action's own forecast (4.9)
+                choice = policy(inp, plan.allowed_actions(inp))
+                ctl.plan = plan.evaluate_actions(inp, [choice])[choice]
+                ctl.plan_t0 = inp.t_now if inp.t_now is not None else inp.heat.z[0]
+                ctl.gains = gains
+            if record is not None:
+                record(inp, ctl.plan)
         if ctl.plan is not None:
             fig = physics.figures(rm.heat.z)
             slope = forecast.drift_now(rm.heat, sim.outdoor(), sim.sun(), sim.hour) - rm.heat.u
@@ -114,6 +133,20 @@ class WholeLoop(unittest.TestCase):
             self.assertLessEqual(d["heating"] / d["n"], 0.02)
         for d in days[1:]:
             self.assertLessEqual(d["starts"], 3)
+
+    def test_a_policy_that_copies_the_plan_gives_the_plan_s_own_day(self) -> None:
+        # the seam must not change what the plan's own choice does: the path,
+        # the PID and the plant are the same, so the day is identical (4.9)
+        def copies_plan(inp: Any, allowed: list[Any]) -> Any:
+            return plan.make_plan(inp).first
+        self.assertEqual(run(1, policy=copies_plan), run(1))
+
+    def test_a_policy_that_always_rests_is_a_different_day(self) -> None:
+        # if the choice were ignored, this would be the plan's day again
+        def rests(inp: Any, allowed: list[Any]) -> Any:
+            return next(a for a in allowed if a.kind is models.StepKind.REST)
+        self.assertNotEqual(run(1, policy=rests), run(1))
+
 
 
 if __name__ == "__main__":

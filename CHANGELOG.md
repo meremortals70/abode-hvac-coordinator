@@ -6,6 +6,73 @@ changed for someone running the integration, and name the decision record
 
 Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
 
+## 0.10.18 - unreleased
+
+### Fixed
+
+- **A slowing inverter is not called a stop (#41, [D101]).** The house-load
+  step's stop is a fall back to where the load stood stopped, within the
+  house's own learned noise, not a fall of half the compressor's draw. On
+  27 November the office's inverter slowing to 109-138 W was read as a stop,
+  and the short-cycle guard held the room on fan-only at index 31.28 against a
+  25.5-28.0 band. A start is still a rise of half the learned draw, never under
+  three times the house power's learned noise.
+
+### Added
+
+- **A learned controller can be fitted off-line and loaded per room (4.9,
+  [I7]).** The policy is a small linear model over named features — the
+  distance from the band's centre, how far outside the band the room is, the
+  price now and next hour, the outdoor temperature, the sun, the hour and the
+  mass — and its weights are fitted by `tools/train_policy.py` from the plan's
+  own choices and the costs of the actions it passed over. A fitted policy is
+  kept with its room and proposed beside the plan each time it is replanned;
+  the proposal is recorded as `other_proposal` and **acted on by nobody**:
+  the plan and PID stay in charge until the arbiter hands over on evidence.
+  There is no handover without a policy, and no policy is supplied with the
+  integration; one is fitted from that room's own model and recorded weather.
+
+- **`plan.evaluate_actions` and `plan.allowed_actions`.** One chosen action can
+  now be scored and given the half-hour path the PID follows, which is what a
+  policy needs; the minimum run and rest are exposed as the actions a policy
+  may choose from. The plan's own calculation is unchanged.
+
+- **The whole-loop simulation takes a policy** (`tests/sim/test_loop.py`), with
+  two tests: a policy that copies the plan reproduces the plan's own day
+  exactly, and a policy that always rests does not.
+
+  **The learner is not competitive, and this is measured, not assumed.** Four
+  fits were run and scored on days they were not trained on; the plan held the
+  room in band 100% of the time with 11-16 starts over 3-4 days.
+
+  | Target | In band | Starts |
+  | --- | --- | --- |
+  | imitate the plan's choice | 37.8% | 8 |
+  | predict the plan's rate (4.9's output) | 39.7% | 0 |
+  | imitate the model's half-hour cost | 39.7% | 0 |
+  | outcome search in the loop | 34.0-40.8% | 107-113 |
+
+  The first three collapsed to "always rest" for one reason: every dataset
+  gathered under the plan contains only the states the plan keeps the room
+  in, where resting is almost always cheapest. The fitted policy then meets
+  states it never saw — the room above its band — and still rests. The fourth
+  put the policy in the loop and learnt to hold the band by blasting the unit:
+  it reached 100% on its one training day, then 34-41% with a hundred starts
+  on days it had not seen.
+
+  The next step is a proper outcome-based trainer: episodes the policy
+  explores, a held-out validation set, and enough rounds of it to matter —
+  hours of compute and an agreed algorithm, not another change of label. The
+  arbiter keeps the plan and PID in charge, which is the design working; no
+  claim is made that the learned controller has earned control.
+
+### Changed
+
+- **`control/plan.py`'s preparation moved into `_prepare`,** so the fixed
+  model, the starting room, the prices and the allowed first actions are built
+  once per replan and shared. No design value, formula or decision changed;
+  the control tests, the simulation and the Home Assistant suite pass.
+
 ## 0.10.17 - 2026-11-25
 
 ### Fixed

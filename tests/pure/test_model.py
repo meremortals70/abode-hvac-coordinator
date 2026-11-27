@@ -1341,5 +1341,13 @@ class RoomModelTests(unittest.TestCase):
         self.assertEqual(rm.answers(sim.outdoor(), 0.0, sim.hour).last_correction, sim.now)
 
 
+
+class RoomPowerGuards(unittest.TestCase):
+    def test_a_room_with_no_outdoor_unit_is_refused(self) -> None:
+        # #42: an empty tuple would exclude nothing from the rest of the house
+        # and price the room's draw at zero, handing it the whole allowance
+        with self.assertRaises(ValueError):
+            models.RoomPower("r", (), models.PowerManagement.OFF, False, False, 6.0, 1.0)
+
 if __name__ == "__main__":
     unittest.main()

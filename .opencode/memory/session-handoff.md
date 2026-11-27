@@ -2,6 +2,50 @@
 
 > Last updated: 27 Nov 2026
 
+## START HERE — 27 Nov 2026: learner built, not competitive; #39/#40/#41/#42
+
+**Published.** `main` is `e8581c4`: the #32 multi-unit fix, D120, and the #39
+cleanup. #39 is closed. Everything after this is a local commit again.
+
+**The learned controller now exists as machinery, and it does not work yet.**
+Built in this tree: `plan.evaluate_actions` / `plan.allowed_actions` (one
+chosen action's forecast), `rl.py` (situation, features, `LinearPolicy`,
+`RatePolicy`, policy files), the policy persisted with the room, proposed each
+replan and recorded as `other_proposal`, and acted on by nobody. Trainers:
+`tests/sim/train_policy.py` (rate), `train_cost.py` (model cost),
+`train_search.py` (in-loop hill climb).
+
+Five fits, all scored on days they were not trained on; the plan held the room
+in band 100% with 11-16 starts:
+
+| Target | In band | Starts |
+| --- | --- | --- |
+| imitate the plan's choice | 37.8% | 8 |
+| predict the plan's rate | 39.7% | 0 |
+| imitate the model's half-hour cost | 39.7% | 0 |
+| in-loop search, one day | 40.8% / 34.0% | 107 / 113 |
+
+The first three collapse to "always rest" because a dataset gathered under the
+plan contains only the states the plan keeps the room in, where rest is
+cheapest. The fourth overfits one day and buys the band with a hundred starts.
+**What is missing is not a new idea: it is 4.9's own trainer run properly —
+episodes the policy explores, days held back, enough rounds. Hours of compute.**
+Do not claim the learner works until a policy beats the plan on held-out days.
+
+**#40 is resolved by derivation, not by a rule.** `RoomControl.in_charge`
+returns the arbiter's answer only where a policy exists; with no policy there
+is no other controller, so the plan and PID report it. The saved note is
+neither obeyed nor overwritten. A forced `plan_pid` restore was rejected and
+must not be reintroduced.
+
+**#41**: the stale test comment is reworded and the observer's `### Fixed`
+entry is under `0.10.18 - unreleased`. **#42**: the summed multi-unit draw is
+now covered by an HA test, `RoomPower` refuses an empty unit tuple, and the
+naming and one-curve assumptions are recorded in D117.
+
+**Next session:** the outcome-based trainer with a held-out split. Nothing else
+in the component is waiting.
+
 ## Current task (27 Nov 2026) — #39 cleanup, local commit
 
 The user said to get on with #39 after the D120 commit. This is cleanup only:

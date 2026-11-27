@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from ..models import ControlResult, Plan, StepKind
+from ..models import Controller, ControlResult, Plan, StepKind
 from .arbiter import Arbiter
 from .pid import Gains, Pid
 from .plan import PlanInputs, make_plan, path_now
@@ -29,6 +29,16 @@ class RoomControl:
     arbiter: Arbiter = field(default_factory=Arbiter)
     gains: Gains | None = None
     last_kind: StepKind | None = None  # the kind the PID last held
+
+    @property
+    def in_charge(self) -> Controller:
+        """Who is driving: the arbiter's answer where a learner exists to be
+        in charge of, and the plan and PID where none does. Not an override
+        of the saved note, and not a forced reset: with no policy there is no
+        other controller, so there is nothing to hand control to (4.9, [I7])."""
+        if self.rl.learned is None:
+            return Controller.PLAN_PID
+        return self.arbiter.in_charge
 
     def replan(self, inputs: PlanInputs, gains: Gains) -> Plan:
         """Every 5 minutes: the plan, and the PID's gains with it."""
@@ -53,7 +63,7 @@ class RoomControl:
         if plan is None or self.gains is None or self.plan_t0 is None:
             return None
         first = plan.first
-        in_charge = self.arbiter.in_charge
+        in_charge = self.in_charge
         if first.kind not in (StepKind.COOL, StepKind.HEAT):
             self.pid.rest()
             self.last_kind = None

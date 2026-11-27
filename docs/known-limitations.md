@@ -37,4 +37,13 @@
 - **Overhangs** are taken as wide enough that the sun cannot get round their ends.
 - **Seeding needs history.** A new room is seeded from what the recorder keeps, 10 days unless you changed it.
 - **The demand forecast** reaches the next tariff change only when it is within six hours, because that is how far the plans look. Beyond that, it says so.
-- **The learned controller** runs beside the plan and PID but has no policy yet, so the plan and PID are always in charge.
+- **The learned controller** can be fitted and loaded per room, but it only
+  proposes: the plan and PID are in charge until the arbiter hands over on
+  evidence, and no fitted policy has won. Four policies fitted on the
+  simulated room held it in band 34–41% of days they were not trained on,
+  against the plan's 100%, so they stay out. Three learnt to rest always,
+  because data gathered under the plan only contains states the plan keeps
+  the room in, where resting is cheapest; the fourth learnt to hold the band
+  by running a hundred starts a day. A proper outcome-based trainer — episodes
+  the policy explores, and a validation set — is what is missing. None is
+  supplied with the integration.

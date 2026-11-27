@@ -534,13 +534,27 @@ def _opening_advice(inp: PlanInputs, start: _Node, best: _Node, fx: _Fixed, w: f
     )
 
 
-def make_plan(inp: PlanInputs) -> Plan:
-    """EVERY 5 MINUTES, per room: the best plan [Prop][Sim].
+@dataclass(slots=True)
+class _Prepared:
+    """Everything a decision needs before an action is chosen: the fixed
+    model, the starting room, the prices, and the actions allowed first.
 
-    Gives back the best plan's actions, its forecast at every 5-minute
-    point, and its cost terms; for each other first action, the best plan
-    that starts with it that survived the search, and why it lost [D006].
-    """
+    One copy is made per replan and shared by every candidate action, so a
+    policy can be given each action's path without rebuilding the forecast
+    machinery for each one."""
+
+    fx: _Fixed
+    start: _Node
+    w: float
+    c_start: float
+    actions: list[PlanAction]
+    allowed: list[PlanAction]
+    draws: dict[PlanAction, float]
+    blocked: dict[StepKind, str]
+
+
+def _prepare(inp: PlanInputs) -> _Prepared:
+    """The model, the room and the prices, and which actions may go first."""
     if len(inp.conditions) < PLAN_STEPS * PLAN_POINTS_PER_STEP or len(inp.bands) < len(inp.conditions):
         raise ValueError("the plan needs 72 points of conditions and bands")
     fx = _fixed(inp)
@@ -591,24 +605,72 @@ def make_plan(inp: PlanInputs) -> Plan:
     # the guard exactly when it is needed.
     last_way = inp.last_way or _way(inp.last_kind)
     reversal_ok = not _rest_recovers(start, inp, fx, w)
-    beam = [start]
-    best_by_first: dict[PlanAction, _Node] = {}
+    allowed: list[PlanAction] = []
     # why step 0 could not be each kind it was barred from: one line a kind,
     # so a night can say whether the plan rested by choice [D006]
     blocked: dict[StepKind, str] = {}
+    for action in actions:
+        bar = _first_bar(inp, action, can_carry_on)
+        if bar is None and not reversal_ok and _reversal(last_way, action.kind):
+            bar = "resting brings the room back: the unit is not turned the other way"
+        if bar is None:
+            allowed.append(action)
+        else:
+            blocked.setdefault(action.kind, bar)
+    return _Prepared(fx=fx, start=start, w=w, c_start=c_start, actions=actions,
+                     allowed=allowed, draws=draws, blocked=blocked)
+
+
+def allowed_actions(inp: PlanInputs) -> list[PlanAction]:
+    """The actions that may go first: the minimum run and rest and the
+    reversal rule have said which are barred, and why [D016][D102].
+
+    A learned policy may choose only among these; the constraint is a fact
+    about the equipment, not a preference the policy may learn away."""
+    return list(_prepare(inp).allowed)
+
+
+def evaluate_actions(inp: PlanInputs, actions: list[PlanAction] | None = None) -> dict[PlanAction, Plan]:
+    """EACH CANDIDATE ACTION with the half-hour path it would take: the
+    forecast the plan would have made had it chosen that action first.
+
+    This is what a learned policy is scored on, and it decides nothing by
+    itself: the plan still chooses by its own calculation [I7][4.9]. The
+    path is the one the PID follows, so an action chosen by a policy is
+    held exactly as the plan's own choice is."""
+    prep = _prepare(inp)
+    chosen = list(prep.allowed if actions is None else actions)
+    out: dict[PlanAction, Plan] = {}
+    for action in chosen:
+        draw_kw = prep.draws[action] if action in prep.draws else draw_of(inp, action)
+        node = _extend(prep.start, action, 0, inp, prep.fx, prep.w, draw_kw)
+        out[action] = _as_plan(inp.now, node, {action: node}, prep.w, prep.c_start)
+    return out
+
+
+def make_plan(inp: PlanInputs) -> Plan:
+    """EVERY 5 MINUTES, per room: the best plan [Prop][Sim].
+
+    Gives back the best plan's actions, its forecast at every 5-minute
+    point, and its cost terms; for each other first action, the best plan
+    that starts with it that survived the search, and why it lost [D006].
+    """
+    prep = _prepare(inp)
+    fx, start, w, c_start = prep.fx, prep.start, prep.w, prep.c_start
+    actions, draws = prep.actions, prep.draws
+    allowed_first = set(prep.allowed)
+    blocked = dict(prep.blocked)
+    beam = [start]
+    best_by_first: dict[PlanAction, _Node] = {}
     for j in range(PLAN_STEPS):
+
         grown: list[_Node] = []
         # blinds act only while the sun is on the glass; "cannot say" counts as not [D023]
         sunny = any(c.sun_on_glass for c in inp.conditions[j * PLAN_POINTS_PER_STEP:(j + 1) * PLAN_POINTS_PER_STEP])
         for node in beam:
             for action in actions:
-                if j == 0:
-                    bar = _first_bar(inp, action, can_carry_on)
-                    if bar is None and not reversal_ok and _reversal(last_way, action.kind):
-                        bar = "resting brings the room back: the unit is not turned the other way"
-                    if bar is not None:
-                        blocked.setdefault(action.kind, bar)
-                        continue
+                if j == 0 and action not in allowed_first:
+                    continue
                 if inp.blind_control and (action.blinds_closed is not None) != sunny:
                     continue
                 grown.append(_extend(node, action, j, inp, fx, w, draws[action]))

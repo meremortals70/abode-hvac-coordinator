@@ -28,6 +28,7 @@ from .const import (
     STORAGE_VERSION,
 )
 from .control.arbiter import Arbiter
+from .control.rl import LinearPolicy, policy_from_dict, policy_to_dict
 from .model import RoomModel
 from .model.filter import HeatFilter
 from .model.humidity import HumidityFilter
@@ -71,6 +72,7 @@ class RoomState:
     profile: CapabilityProfile | None = None  # [D048]
     yesterday: DayScore | None = None  # the scorecard, so its sensors show yesterday after a restart
     today: dict[str, Any] | None = None  # the scorecard's day so far, so a restart does not drop it
+    policy: LinearPolicy | None = None  # the learned controller's weights, if one was fitted (4.9)
 
 
 def _finite(value: Any) -> float | None:
@@ -184,6 +186,7 @@ def room_to_dict(s: RoomState) -> dict[str, Any]:
         "profile": profile_to_dict(s.profile) if s.profile is not None else None,
         "yesterday": score_to_dict(s.yesterday) if s.yesterday is not None else None,
         "today": dict(s.today) if s.today is not None else None,
+        "policy": policy_to_dict(s.policy) if s.policy is not None else None,
     }
 
 
@@ -215,6 +218,7 @@ def room_from_dict(data: Mapping[str, Any]) -> RoomState:
         profile=profile_from_dict(p) if (p := part("profile")) is not None else None,
         yesterday=score_from_dict(y) if (y := part("yesterday")) is not None else None,
         today=dict(t) if (t := part("today")) is not None else None,
+        policy=policy_from_dict(part("policy")),
     )
 
 

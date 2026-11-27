@@ -462,6 +462,12 @@ class RoomPower:
     top_rate: float
     lowest_rate: float
 
+    def __post_init__(self) -> None:
+        # a room is budgeted on the units it runs; an empty list would make it
+        # look like it draws nothing and hand it the whole allowance [D020][D117]
+        if not self.outdoor_units:
+            raise ValueError("a room must name at least one outdoor unit")
+
 
 @dataclass(frozen=True, slots=True)
 class RoomEconomics:

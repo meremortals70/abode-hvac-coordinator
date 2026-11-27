@@ -999,6 +999,21 @@ class Arbiter(unittest.TestCase):
         self.assertEqual((b.in_charge, list(b.wins), b.plan_streak), (a.in_charge, list(a.wins), a.plan_streak))
 
 
+class WhoIsInCharge(unittest.TestCase):
+    def test_without_a_policy_the_plan_and_pid_are_in_charge(self) -> None:
+        # a saved handover cannot be reported while there is no learner to be
+        # in charge: it is not overridden, there is simply nothing else (4.9)
+        rc = control.RoomControl()
+        rc.arbiter.in_charge = models.Controller.RL
+        self.assertIs(rc.in_charge, models.Controller.PLAN_PID)
+
+    def test_with_a_policy_the_arbiter_s_answer_stands(self) -> None:
+        rc = control.RoomControl()
+        rc.rl.learned = rl.RatePolicy(tuple(0.0 for _ in rl.STATE_FEATURE_NAMES))
+        rc.arbiter.in_charge = models.Controller.RL
+        self.assertIs(rc.in_charge, models.Controller.RL)
+
+
 class RoomControlTests(unittest.TestCase):
     def test_cycle(self) -> None:
         rc = control.RoomControl()

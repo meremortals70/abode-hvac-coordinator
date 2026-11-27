@@ -73,7 +73,7 @@ class LoadStepWindow(unittest.TestCase):
                 return 0.65
             if now < slow_at:
                 return 1.15
-            return 0.77  # 0.12 kW above the stopped level, inside half a step
+            return 0.77  # 0.12 kW above the stopped level, inside the old half-draw stop band
 
         seen: list[tuple[str, str]] = []
         now = T0

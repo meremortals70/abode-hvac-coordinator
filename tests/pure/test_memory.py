@@ -19,6 +19,7 @@ models = load("models")
 model = load("model")
 filt = load("model.filter")
 arb = load("control.arbiter")
+rl = load("control.rl")
 unit = load("model.unit")
 
 T0 = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
@@ -91,6 +92,14 @@ class Kept(unittest.TestCase):
         r = mem.room_from_dict(mem.room_to_dict(mem.RoomState()))
         self.assertIsNone(r.model.heat)
         self.assertEqual((r.choices, r.occupied, r.profile, r.yesterday), (models.RoomChoices(), None, None, None))
+
+    def test_the_policy_survives_a_restart(self) -> None:
+        s = learned_state()
+        s.policy = rl.LinearPolicy(tuple(0.01 * i for i in range(len(rl.FEATURE_NAMES))))
+        r = mem.room_from_dict(mem.room_to_dict(s))
+        self.assertEqual(r.policy, s.policy)  # 4.9: a fitted policy is kept with the room
+        # a room with no policy says so, rather than inventing one
+        self.assertIsNone(mem.room_from_dict(mem.room_to_dict(learned_state())).policy)
 
     def test_numbers_that_are_not_finite_are_relearned(self) -> None:
         data = mem.room_to_dict(learned_state())

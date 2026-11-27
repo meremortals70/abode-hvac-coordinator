@@ -62,7 +62,14 @@ from .const import (
 )
 from .control import RoomControl
 from .control.pid import actuation_minutes, estimate_now, gains
-from .control.plan import Conditions, PlanInputs, conditions_ahead, start_temperature
+from .control.plan import (
+    Conditions,
+    PlanInputs,
+    allowed_actions,
+    conditions_ahead,
+    start_temperature,
+)
+from .control.rl import situation
 from .delivery import RoomDelivery
 from .economics import (
     GridChecks,
@@ -308,6 +315,9 @@ class RoomRun:
         comfort.occupied = self.state.occupied
         self.comfort = comfort
         self.control = RoomControl(arbiter=self.state.arbiter)
+        # a policy fitted for this room runs beside the plan and never drives
+        # it until the arbiter hands over on evidence (4.9) [I7]
+        self.control.rl.learned = self.state.policy
         self.delivery = RoomDelivery(room)
         self.limits = RoomLimits(room)
         self.act = RoomAct(room)
@@ -1354,9 +1364,18 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 delivered=not run.not_delivered,
             )
         run.control_result = control
-        run.other_proposal = None  # the learned controller has no policy yet (4.9) [NYE]
+        run.other_proposal = None
+        if run.control.rl.learned is not None:
+            # the learned controller proposes from the same inputs the plan
+            # sees; the proposal is recorded beside the plan and acted on by
+            # nobody until the arbiter hands over (4.9) [I7]
+            proposal_inputs = self._plan_inputs(run, now, prices, p_max, econ)
+            if proposal_inputs is not None:
+                choice = run.control.rl.propose_action(situation(proposal_inputs),
+                                                       allowed_actions(proposal_inputs))
+                run.other_proposal = choice.rate if choice is not None else None
         if control is None:
-            control = ControlResult(StepKind.NONE, 0.0, None, run.control.arbiter.in_charge, None, None,
+            control = ControlResult(StepKind.NONE, 0.0, None, run.control.in_charge, None, None,
                                     "no plan yet: the model has no reading to plan from")
         # FREE COOLING [D073][D105]: the plan's own comparison of itself
         # with the same room, the unit resting and an opening open. The plan
@@ -1677,7 +1696,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                                 if ot is not None and orh is not None else None),
             free_cooling_advised=run.delivery_result.free_cooling_advised if run.delivery_result else False,
             condensation_risk=run.delivery_result.condensation_risk if run.delivery_result else False,
-            in_charge=arbiter.in_charge.value,
+            in_charge=run.control.in_charge.value,
             plan=run.trace.get("plan"),
             learning=run.scorecard.learning,
             yesterday=run.scorecard.yesterday,
@@ -1940,7 +1959,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 "learned": room_to_dict(run.state),
                 "moisture": _moisture_for_diagnostics(run.model.humidity),
                 "plan": run.trace.get("plan"),
-                "in_charge": run.control.arbiter.in_charge.value,
+                "in_charge": run.control.in_charge.value,
                 "arbiter": run.control.arbiter.as_dict(),
                 "yesterday": run.scorecard.as_dict(),
                 "compressors": run.trace.get("compressors"),
