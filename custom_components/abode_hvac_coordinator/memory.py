@@ -28,10 +28,10 @@ from .const import (
     STORAGE_VERSION,
 )
 from .control.arbiter import Arbiter
-from .control.rl import LinearPolicy, RatePolicy, policy_from_dict, policy_to_dict
 from .model import RoomModel
 from .model.filter import HeatFilter
 from .model.humidity import HumidityFilter
+from .model.network import Network, network_from_dict, network_to_dict
 from .model.occupancy import OccupancyProfile
 from .model.trust import Trust
 from .model.unit import DrawLearner, UnitModel
@@ -72,10 +72,40 @@ class RoomState:
     profile: CapabilityProfile | None = None  # [D048]
     yesterday: DayScore | None = None  # the scorecard, so its sensors show yesterday after a restart
     today: dict[str, Any] | None = None  # the scorecard's day so far, so a restart does not drop it
-    # the learned controller's weights, action or rate policy, if one was fitted (4.9)
-    # a policy proposes and is not acted on; its input set and the fact
-    # that a proposal is recorded before the algorithm is established: [D121]
-    policy: LinearPolicy | RatePolicy | None = None
+    # the room's network: its weights and its normalisation are its memory, so
+    # every one of them is kept and restored with the room [D029]
+    network: Network | None = None
+    # the network's daily progress, and whether the user has approved it going
+    # live. Approved is False until a user sets it: the model never promotes
+    # itself, whatever its error says
+    network_report: dict[str, Any] | None = None
+
+
+def _report(data: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The network's report as stored: each day's share of the day in band,
+    for the network and for the plan, and the user's approval.
+
+    The report is a percentage in band, not a forecast error and not a verdict:
+    nothing here decides anything. A stored approval that is not a bool is not
+    a decision, and a share that is not a number is kept as no figure rather
+    than guessed at [D031]."""
+    if not isinstance(data, Mapping):
+        return None
+    approved = data.get("approved")
+    days: list[dict[str, Any]] = []
+    raw_days = data.get("days")
+    for day in raw_days if isinstance(raw_days, list) else []:
+        if not isinstance(day, Mapping):
+            continue
+        entry: dict[str, Any] = {"day": str(day.get("day", ""))}
+        for key in ("network", "plan", "error_c"):
+            value = day.get(key)
+            entry[key] = float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+        samples = day.get("samples")
+        entry["samples"] = samples if isinstance(samples, int) and not isinstance(samples, bool) and samples >= 0 else 0
+        if entry["day"]:
+            days.append(entry)
+    return {"approved": approved if isinstance(approved, bool) else False, "days": days}
 
 
 def _finite(value: Any) -> float | None:
@@ -189,7 +219,8 @@ def room_to_dict(s: RoomState) -> dict[str, Any]:
         "profile": profile_to_dict(s.profile) if s.profile is not None else None,
         "yesterday": score_to_dict(s.yesterday) if s.yesterday is not None else None,
         "today": dict(s.today) if s.today is not None else None,
-        "policy": policy_to_dict(s.policy) if s.policy is not None else None,
+        "network": network_to_dict(s.network) if s.network is not None else None,
+        "network_report": dict(s.network_report) if s.network_report is not None else None,
     }
 
 
@@ -221,7 +252,8 @@ def room_from_dict(data: Mapping[str, Any]) -> RoomState:
         profile=profile_from_dict(p) if (p := part("profile")) is not None else None,
         yesterday=score_from_dict(y) if (y := part("yesterday")) is not None else None,
         today=dict(t) if (t := part("today")) is not None else None,
-        policy=policy_from_dict(part("policy")),
+        network=network_from_dict(part("network")),
+        network_report=_report(part("network_report")),
     )
 
 

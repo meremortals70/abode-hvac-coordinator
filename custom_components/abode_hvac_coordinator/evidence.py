@@ -15,7 +15,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from .const import NEAR_CENTRE, PLAN_POINTS_PER_STEP, SILENT_FILTER_REPAIR_S
+from .const import (
+    NEAR_CENTRE,
+    PLAN_POINTS_PER_STEP,
+    REPORT_EXCLUDE_FIRST_S,
+    SILENT_FILTER_REPAIR_S,
+)
 from .models import (
     BandRule,
     ComfortResult,
@@ -87,7 +92,6 @@ def trace(
     comfort: ComfortResult,
     economics: RoomEconomics | None,
     control: ControlResult | None,
-    other_proposal: float | None,
     delivery: DeliveryResult | None,
     limits: LimitsResult | None,
     choices: RoomChoices,
@@ -117,7 +121,6 @@ def trace(
     }
     if control is not None:
         out["in_charge"] = control.in_charge.value
-        out["other_proposal"] = _r(other_proposal)
         out["control_reason"] = control.reason
         if control.plan is not None:
             p = control.plan
@@ -234,6 +237,8 @@ class RoomScorecard:
     _priced: bool = True
     _running: bool | None = None
     _way: int = 0
+    _spell_s: float = 0.0
+    _automatic: bool = False
 
     def observe(
         self,
@@ -246,11 +251,20 @@ class RoomScorecard:
         draw_kw: float | None,
         price: float | None,
         way: int = 0,
+        automatic: bool = False,
     ) -> None:
         """One cycle of dt_s seconds. way: 1 cooling or drying, -1 heating,
         0 not running or not known; a running unit turned the other way is a
         stop and a start, so it counts as a start [D016]."""
-        if occupied and index is not None and band is not None:
+        # the first half hour of an autonomy spell is the room coming down
+        # from whatever it was left at, not what the spell achieved: it is
+        # excluded from the in-band measure [Prop]
+        if automatic and not self._automatic:
+            self._spell_s = 0.0
+        self._automatic = automatic
+        self._spell_s += dt_s
+        scored = automatic and self._spell_s > REPORT_EXCLUDE_FIRST_S
+        if occupied and index is not None and band is not None and scored:
             lo, hi = band
             self._occupied_s += dt_s
             if lo <= index <= hi:
@@ -273,7 +287,11 @@ class RoomScorecard:
         """The day so far, for Memory, so a restart does not drop it."""
         return {"day": day, "occupied_s": self._occupied_s, "in_band_s": self._in_band_s, "near_s": self._near_s,
                 "run_s": self._run_s, "starts": self._starts, "cost": self._cost, "priced": self._priced,
-                "running": self._running, "way": self._way}
+                "running": self._running, "way": self._way,
+                # the spell's own clock: a restart while Automatic control is on
+                # resumes the spell, so the first half hour is not excluded
+                # again [Prop]
+                "spell_s": self._spell_s, "automatic": self._automatic}
 
     def restore_today(self, data: Mapping[str, Any] | None, today: str, yesterday: str) -> None:
         """Restore the day so far. A day stored before a restart that crossed
@@ -294,8 +312,20 @@ class RoomScorecard:
         self._running = running if isinstance(running, bool) else None
         way = data.get("way")
         self._way = way if isinstance(way, int) and way in (-1, 0, 1) else 0
+        spell = data.get("spell_s")
+        self._spell_s = (float(spell) if isinstance(spell, (int, float)) and not isinstance(spell, bool)
+                         and math.isfinite(spell) and spell >= 0.0 else 0.0)
+        automatic = data.get("automatic")
+        self._automatic = automatic if isinstance(automatic, bool) else False
         if data.get("day") == yesterday:
             self.end_of_day()
+
+    @property
+    def in_band_share(self) -> float | None:
+        """The share of the scored part of the day in band: the first half
+        hour is not counted, because it is the room coming down from
+        whatever it was left at [Prop]."""
+        return None if self._occupied_s <= 0.0 else self._in_band_s / self._occupied_s
 
     def end_of_day(self) -> DayScore:
         """At midnight: the day's scores, kept as yesterday's; a new day starts."""

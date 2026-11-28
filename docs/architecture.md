@@ -237,7 +237,7 @@ P = (I - K e_1^\top)\,P^-\,(I - K e_1^\top)^\top + K (S_\nu - P^-_{11}) K^\top
 E_{48} = \frac{1}{N}\sum_{j=1}^{N}\bigl|\hat T(t_j \mid t_j - 1\,h) - T(t_j)\bigr|, \qquad \text{trusted} \iff E_{48} \le 0.3\,^{\circ}C \;\wedge\; N \ge 24
 ```
 
-The same test is applied to six-hour forecasts over 14 days. Trust is published, and decides only whether the learned controller of 4.9 may take over; the plan runs from day one [Prop][NYE: the 0.3 °C, 48, 24 and 14 are judgements, to be set from replay, M3].
+The same test is applied to six-hour forecasts over 14 days. Trust is published; it says how well the model is forecasting, and it promotes nothing. The plan runs from day one [Prop][NYE: the 0.3 °C, 48, 24 and 14 are judgements, to be set from replay, M3].
 
 **Learning the unit outside the filter** [Prop]:
 
@@ -257,7 +257,7 @@ The same test is applied to six-hour forecasts over 14 days. Trust is published,
 | Delivery (4.6) | The setpoint that delivers a rate, from the unit's curve |
 | Precool (Section 3) | The plan to the band, which starts when the model says it must |
 | The power budget and demand forecast (4.7) | The energy each plan uses, from the learned draw |
-| The arbiter and the learned controller (4.9) | Trust, from the model's forecast errors; each day simulated on the model; the simulator the learned controller trains on |
+| The network (4.9) | The room's own recorded responses, and the plan's optimiser on its forecasts; trust says how well the model forecasts, and promotes nothing [D122] |
 
 ### 4.4 Deciding what to do: one calculation on the model
 
@@ -469,30 +469,58 @@ The source that answered is recorded every cycle [D006].
 
 **The short-cycle guard times the run from the compressor, not from the command** [D110]. A unit that is measured is held to its minimum run only while it is measured running, and released at once when the measurement says it stopped; where the compressor cannot be told either way (row 5) the command is the best effort there is, which is what every house had before [D016]. The plan already asks the same question of the same answer (4.4), so the two can no longer disagree in one cycle.
 
-### 4.9 The learned controller, and when it may take over
+### 4.9 The learned controller: the room's network
 
-The plan of 4.4 with the PID of 4.5 is in charge from the first minute. A learned controller (RL) runs beside it, is scored, and takes over only once it has proved better on that room. It hands back at once if it fails [I7][Prop].
+The plan of 4.4 with the PID of 4.5 is in charge from the first minute. Beside it
+runs the room's network: a model of that room which reads everything acting on it
+and gives the room's next state. It drives nothing until the user approves it
+[D122].
 
-This is the Simplex pattern: an advanced controller runs beside a simple, well-understood one, and decision logic hands control back to the simple one when needed [R10][R11].
+**What it is** [D122]. One network per room, over every channel the room and the
+weather publish: the room's temperature, humidity and vapour pressure; the
+outdoor temperature, humidity and wind; the sun on the glass and its strength;
+the time of day; what the unit is doing and how hard; and the mass the model
+carries. Its answer is the room's next temperature and vapour pressure. There is
+no separate decision-maker: when it operates, the plan's own optimiser runs on
+its forecasts, and delivery, limits and the guard are unchanged.
 
-**RL** [I7][Prop]:
+**How it learns** [D028][D029][D104]. Every real response corrects it by a
+bounded step; the weights, the normalisation and the shape are kept with the
+room; the room's own first transitions seed it; and no figure is shared between
+rooms. It never explores in the live room: it predicts, and the room's response
+is what corrects it.
 
-- **Its inputs:** the room's state: the distance from the centre, the slope, the model's drift, outdoor temperature, sun, the price now and in the next hour, the time of day, and the mass estimate. Its output is a rate.
-- **Training** happens away from the live room, on a simulator built from the room's own learned model and recorded weather. It never explores in the live room: in a field comparison, RL kept a house cooler, "particularly during an initial adaptation phase, leading to three reports of occupant discomfort" [R14].
-- **The learning algorithm** is [NYE]. It is to be chosen and shown on the simulator before RL may run even in shadow.
+**Three states, per room** [D122].
 
-**Scoring** [I7][Prop]. Each day, each controller is scored on minutes outside the band while occupied, and on J of 4.4 for the day.
+| State | What it does | Who drives |
+| --- | --- | --- |
+| Learning | Predicts every cycle, is corrected by every response | The plan and PID |
+| Operating | Chooses what the unit does, continuously | The network, through the plan |
+| Standby | Watches and learns, does not operate | The plan and PID |
 
-- **The one in charge** is scored on its real day. The same day is also simulated on the model. If the two differ by more than 0.3 °C on average, no comparison counts that day, because the model cannot judge it [Prop][NYE: 0.3].
-- **Why the same day.** A review found that 71% of field demonstrations of MPC and RL used experiment protocols "that may lead to unreliable performance estimates" [R13]. Scoring both on the same day, under the same weather, avoids comparing different days.
-- **A win:** RL wins a day when it has no more minutes outside the band and a lower J.
-- **Hand up** when the model has had six-hour trust for 14 days and RL won at least 11 of the last 14 days [Prop]. If the two were truly equal and days independent, 11 of 14 would happen by chance with probability 470/16384 = 0.029; 10 of 14 with probability 1471/16384 = 0.090 [Der: binomial, p = 0.5]. Days are not independent, so a run of wins is more likely than the binomial figure says; 11 is recommended over 10 for that reason [Prop].
-- **Hand down** at once when the model loses trust, or when the plan and PID's simulated day beats RL two days running [Prop]. If the two were equal, two in a row would happen with probability 0.25. A wrongful hand-down only returns control to the proven controller [Der].
-- **On a handover** the PID's integral is set so the output does not jump [Der]:
+Comfort is the target while the room is occupied; while it is empty the network
+stands by. Occupied is the room's own presence sensor alone, and a room with no
+presence sensor counts as occupied, as it does for its band [D068].
 
-```latex
-\int e\,dt := T_i\left(\frac{u_{now} - u_{plan}}{K_p} - e - T_d\left(\frac{dT}{dt} - \frac{dT_{path}}{dt}\right)\right)
-```
+**Approval is the user's alone** [D122]. It is a setting on the room, off unless
+the user turns it on, and turned off again to withdraw it. Nothing in the
+component decides that the network is ready: there is no threshold, no count of
+wins and no self-promotion. There is no automatic hand-back: the network stops
+operating when the room is empty or when the user withdraws approval, and the
+plan and PID take the room back at once.
+
+**The report** [D122]. The network's progress is reported as the share of time in
+band over a rolling seven days, one sensor per room. While it is learning that
+share is a simulated day: the plan's own optimiser choosing on the network's
+forecasts, scored at the five-minute points it predicts. While it is operating it
+is the real day. The plan's own real share is reported beside it. The first
+thirty minutes of an autonomy spell are excluded from the plan's measure only,
+because they are the room coming down from whatever it was left at; the network's
+measure starts when it starts operating.
+
+**How it is judged** [D122]. Both controllers are judged on the same day and the
+same weather, by minutes outside the band while occupied, and by J of 4.4. The
+only thing that changes when the network operates is who chooses the action.
 
 ## 5. Structure
 
@@ -554,7 +582,7 @@ Ten modules each own one part, and every cycle passes through them in order [Pro
 | 2 | Model | The room's model, the filter that learns it, and every forecast | `model/__init__.py`, `model/physics.py`, `model/filter.py`, `model/unit.py`, `model/humidity.py`, `model/trust.py`, `model/forecast.py` | No [D002] |
 | 3 | Comfort | Occupancy, the band in force and its centre | `comfort.py` | No |
 | 4 | Economics | Prices, the power budget, the demand forecast | `economics.py` | No |
-| 5 | Control | The plan, the PID, the learned controller and which is in charge | `control/__init__.py`, `control/plan.py`, `control/pid.py`, `control/rl.py`, `control/arbiter.py` | No |
+| 5 | Control | The plan, the PID and which of them is in charge | `control/__init__.py`, `control/plan.py`, `control/pid.py`, `control/arbiter.py` | No |
 | 6 | Delivery | The commands that carry out the chosen action | `delivery.py` | No |
 | 7 | Limits | What may reach the unit | `limits.py` | No |
 | 8 | Act | Sends what is allowed, and records it | `act.py` | Yes |
@@ -581,7 +609,7 @@ Ten modules each own one part, and every cycle passes through them in order [Pro
 | I4 Comfort is how the room feels; the band is leeway, no hunting | 3 Comfort, 5 Control | P1, L1, L2; starts a day in 11.4 |
 | I5 Least cost | 4 Economics, 5 Control | P2, P3 |
 | I6 Every decision says why | 9 Evidence, the entities of Section 7 | Unit tests on the trace |
-| I7 Plan and PID first; the learned controller earns its place | 5 Control (arbiter) | P5; 4.9 |
+| I7 The plan and PID run the room; the network takes over only when the user approves it | 5 Control, 2 Model | P5; 4.9; [D122] |
 | I8 Precool is set by the user, with a button or an action | 3 Comfort, the Precool button and actions of Section 7 | Unit tests on the mode |
 | I9 One or more .py files per module | The file layout above | The file list itself |
 | I10 One house allowance; one draw per outdoor unit | 4 Economics, 7 Limits | L3 |
@@ -1192,7 +1220,7 @@ Control decides what the room's unit does. The plan chooses the action from the 
 
 - **The plan** (4.4): every 5 minutes, the cheapest six hours that keep the room near the centre of its band, within everything the user and the equipment allow [I4][Prop].
 - **The PID** (4.5): every cycle, holds the room on the plan's path, with gains calculated from the model [I2][R7].
-- **RL and the arbiter** (4.9): RL in shadow, scored daily; control passes only on evidence and comes back at once on failure [I7].
+- **The network** (4.9): it runs beside the plan, predicting and being corrected, and drives nothing until the user approves it. Control passes on that approval and returns when the room is empty or the approval is withdrawn; nothing self-promotes and there is no evidence handover [I7][D122].
 
 **How it enables the intent:**
 
@@ -1305,31 +1333,44 @@ EVERY CYCLE, per room:
 GIVE BACK: u, e, the P, I and D terms, the gains
 ```
 
-#### control/rl.py
+#### model/network.py
 
 ```text
-FILE control/rl.py — a learned policy (shadow until promoted)          [I7][D121]
+FILE model/network.py — the room's model, and its controller once approved   [D122]
 
-PROPOSES ONLY. A room with no stored policy has no learner, so the plan and
-PID are in charge by fact, not by rule. With one, the learner names an action
-every cycle and nothing acts on it; the handover that would let it drive is
-not built, so `RoomControl.in_charge` reports the plan and PID (4.9).
+ONE NETWORK PER ROOM. It gives the room's next state, not an action: the plan's
+own optimiser chooses within it.
 
-TRAINING, outside Home Assistant:                                      [R14]
-  a simulator built from this room's learned model and recorded weather
-  the learning algorithm .................................... [NYE]
-  never explores in the live room
+INPUTS, every channel the room and the weather publish, none chosen by hand:
+  room temperature, humidity and vapour pressure
+  outdoor temperature, humidity and wind
+  the sun on the glass and its strength
+  the time of day, as sine and cosine
+  what the unit is doing (running, dry, heating) and how hard (its rate)
+  the mass the model carries
 
-EVERY CYCLE, once a room holds a policy:
-  inputs: the measured room, its own published band, distance from the
-          centre, how far outside the band, price now and next hour,
-          outdoor temperature now and over the horizon, sun, time of day,
-          the mass estimate, and whether the unit runs. Slope and drift are
-          not in it yet: see [D121]
-  chooses the allowed action its weights prefer (plan.allowed_actions), the
-  minimum run and rest being facts about the equipment
-  recorded as other_proposal; acted on by nobody
-  kept in the room's own stored record, not in a file
+OUTPUT: the room's next temperature and vapour pressure, five minutes later.
+
+LEARNING: every real response corrects it by one bounded step [D028]; its
+weights, normalisation and shape are kept with the room [D029][D031]; the room's
+first transitions seed it, and no figure is shared between rooms [D104].
+
+THREE STATES, per room:
+  learning    it predicts and is corrected; the plan and PID drive
+  operating   the user has approved it and the room is occupied: the plan's
+              optimiser runs on the network's forecasts
+  standby     the room is unoccupied: it watches and learns, and does not drive
+
+OCCUPIED is the room's own presence sensor alone; a room with no presence sensor
+counts as occupied, as it does for its band [D068]. APPROVAL is a setting on the
+room, off unless the user turns it on, and withdrawn by turning it off. Nothing
+in the component decides the network is ready, and there is no automatic
+hand-back: it stops when the room is empty or the approval is withdrawn.
+
+THE REPORT: the share of time in band over a rolling seven days; while learning
+it is the plan's optimiser on the network's forecasts, while operating it is the
+real day. The first thirty minutes are excluded from the plan's measure only.
+
 ```
 
 #### control/arbiter.py
@@ -1744,7 +1785,7 @@ FILE memory.py — what survives
 
 WHERE: Home Assistant storage, one file with a version number:      [Prop]
        .storage/abode_hvac_coordinator
-       the learned policy inside each room's record, not a file [D121]
+       the room's network, its normalisation and its report, in the room's record [D122]
        no records of readings are kept: the filter's state is what
        was learned from them                                         [Prop]
 

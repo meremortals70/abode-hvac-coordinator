@@ -122,6 +122,15 @@ class Rooms(unittest.TestCase):
         self.assertEqual(r.occupied_grace_s, 240.0)
         self.assertEqual(r.empty_grace_s, 1800.0)
 
+
+    def test_the_network_is_not_approved_unless_the_user_says_so(self) -> None:
+        base = {"room_id": "r1", "name": "Den", "heads": [{"climate": "climate.a"}],
+                "temperature_sensor": "sensor.t", "humidity_sensor": "sensor.h"}
+        self.assertFalse(forms.room_from_options(base).network_approved)
+        self.assertTrue(forms.room_from_options({**base, "network_approved": True}).network_approved)
+        # a stored value that is not a bool is not a decision
+        self.assertFalse(forms.room_from_options({**base, "network_approved": "yes"}).network_approved)
+
     def test_build_room(self) -> None:
         room = forms.build_room("r9", {"name": "Den", "climate": ["climate.a"], "blinds": [], "presence_sensor": "",
                                        "temperature_sensor": "sensor.t", "humidity_sensor": "sensor.rh"},

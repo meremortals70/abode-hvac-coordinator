@@ -63,6 +63,7 @@ from .const import (
     CONF_INTERIOR_OPENINGS,
     CONF_LOCKOUT_REASON,
     CONF_NAME,
+    CONF_NETWORK_APPROVED,
     CONF_OCCUPIED_GRACE,
     CONF_OPENING_GRACE,
     CONF_OPENINGS,
@@ -465,6 +466,7 @@ class _RoomScreens:
     async def async_step_room_3(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Room screen 3, comfort: the bands and power management [Set][D041]."""
         fields: dict[Any, Any] = {probatio.Optional(k): _band() for pair in BAND_KEYS for k in pair}
+        fields[probatio.Optional(CONF_NETWORK_APPROVED)] = BooleanSelector()
         fields[probatio.Optional(CONF_POWER_MANAGEMENT)] = SelectSelector(SelectSelectorConfig(
             options=[m.value for m in PowerManagement], mode=SelectSelectorMode.LIST,
             translation_key="power_management"))

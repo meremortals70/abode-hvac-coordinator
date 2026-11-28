@@ -456,8 +456,12 @@
         "name": "Controller",
         "state": {
           "plan_pid": "Plan and PID",
-          "rl": "Learned controller"
+          "rl": "Learned controller",
+          "network": "The network"
         }
+      },
+      "network": {
+        "name": "Network"
       },
       "learning": {
         "name": "Learning"

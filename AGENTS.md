@@ -8,6 +8,15 @@ The design is specified in `docs/architecture.md`. Numbered design rules live in
 `docs/decisions/D###.md`. Code comments and docs cite them as `[D023]`. **Read the
 relevant section and rule before changing control behaviour.**
 
+**Read the design document first — every session, before any change:**
+`docs/proposals/network-controller.md`. It is the end state the component exists
+to reach: a network per room that learns how the room responds to everything
+acting on it, runs beside the plan without control, is corrected by every real
+response, and operates 24/7 only after the user approves. The plan and PID are
+the stage before it. Do not substitute a policy, a threshold or a hand-picked
+input list for that design, and do not promote the network by any rule: the
+user approves, and the user can withdraw approval.
+
 ## New session workflow
 
 The user is a vibe coder with limited GitHub/coding experience but is an

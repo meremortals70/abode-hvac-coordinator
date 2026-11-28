@@ -37,11 +37,12 @@
 - **Overhangs** are taken as wide enough that the sun cannot get round their ends.
 - **Seeding needs history.** A new room is seeded from what the recorder keeps, 10 days unless you changed it.
 - **The demand forecast** reaches the next tariff change only when it is within six hours, because that is how far the plans look. Beyond that, it says so.
-- **The learned controller** proposes and nothing acts on it, and nothing
-  installs a policy: `RoomState.policy` is reserved, and no service, option or
-  diagnostic import writes it. A policy can only be present by hand. On the
-  living room's own model and recorded weather it was worse than the recorded
-  controller on the holdout night (7.50 minutes outside the band per decision
-  against 1.72, with 0.31 the best available) and it disagreed with the best
-  action on 75% of training decisions. The learning rule does not converge;
-  the handover remains unbuilt.
+- **The network needs time before it is worth approving.** Its first
+  transitions are all it has: until it has learned the room it forecasts worse
+  than the grey-box model, and the report says so. It is seeded from the room's
+  own responses, never another room's figures [D122].
+- **A room with no presence sensor counts as occupied for ever**, as it does
+  for its band, so an approved network there never stands by [D068][D122].
+- **While it is learning, the network's reported share is a simulated day**, not
+  a measured one: the plan's optimiser on the network's forecasts. It is the
+  closest an unapproved controller can be judged, and it is a forecast.

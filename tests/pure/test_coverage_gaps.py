@@ -20,7 +20,6 @@ observe = load("observe")
 models = load("models")
 filt = load("model.filter")
 model = load("model")
-rl = load("control.rl")
 
 NOW = datetime(2026, 11, 27, 12, 30, tzinfo=UTC)
 UNIT = "u1"
@@ -185,35 +184,6 @@ def _snapshot() -> Any:
     from tests.pure.sim_room import SimRoom
 
     return SimRoom().snapshot()
-
-
-class PolicyRefusals(unittest.TestCase):
-    def test_a_rate_policy_refuses_bad_weights_and_an_empty_choice(self) -> None:
-        with self.assertRaises(ValueError):
-            rl.RatePolicy((0.0,))
-        with self.assertRaises(ValueError):
-            rl.RatePolicy(tuple(float("nan") for _ in rl.STATE_FEATURE_NAMES))
-        policy = rl.RatePolicy(tuple(0.0 for _ in rl.STATE_FEATURE_NAMES))
-        with self.assertRaises(ValueError):
-            policy.choose(rl.situation(_inputs()), [])
-
-    def test_a_rate_policy_round_trips_through_its_file(self) -> None:
-        policy = rl.RatePolicy(tuple(0.01 for _ in rl.STATE_FEATURE_NAMES))
-        stored = rl.policy_to_dict(policy)
-        self.assertEqual(stored["kind"], "rate")
-        restored = rl.policy_from_dict(stored)
-        self.assertIsInstance(restored, rl.RatePolicy)
-        self.assertEqual(restored.weights, policy.weights)
-
-    def test_a_file_from_another_reader_is_refused(self) -> None:
-        stored = rl.policy_to_dict(rl.RatePolicy(tuple(0.0 for _ in rl.STATE_FEATURE_NAMES)))
-        self.assertIsNone(rl.policy_from_dict({**stored, "version": 7}))
-
-
-def _inputs() -> Any:
-    from tests.pure.test_control import inputs
-
-    return inputs()
 
 
 if __name__ == "__main__":

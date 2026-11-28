@@ -5,4 +5,3 @@ __pycache__/
 coverage.json
 .coverage
 tools/
-tests/sim/policy_history.json
