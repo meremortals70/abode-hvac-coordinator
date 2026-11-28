@@ -10,6 +10,13 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
 
 ### Fixed
 
+- **A unit with its own meter is never judged by the house total.** When the
+  meter could not decide, the compressor state fell through to the house load,
+  which cannot see a 110 W inverter against an 800 W house. On 27 November that
+  called the office stopped while it was cooling, and the minimum rest held the
+  room on fan-only at index 31.4 against a 25.5-28.0 band. A silent meter now
+  means not known, and not known counts as running [D101][D110][D120].
+
 - **A fan reading is not learned as a draw.** A metered unit's draw must clear
   that unit's own scatter by three sigma, floored at the meter's one-watt
   resolution; before, a perfectly steady 12 W fan plus a 13 W reading taught a
@@ -24,7 +31,17 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
   25.5-28.0 band. A start is still a rise of half the learned draw, never under
   three times the house power's learned noise.
 
+### Removed
+
+- The learned policy, its per-room files and its offline trainers: the network is
+  the model, and there is no policy in this design [D122].
+
 ### Added
+
+- **A per-room network report, `sensor.<room>_network`:** the share of time in
+  band over the rolling seven days. While the network is learning it is a
+  simulated day on its forecasts; once it operates it is the real day, with the
+  plan's own share beside it. [D122]
 
 - **A learned controller can be fitted off-line and loaded per room (4.9,
   [I7]).** The policy is a small linear model over named features — the
@@ -74,6 +91,14 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
   claim is made that the learned controller has earned control.
 
 ### Changed
+
+- **The room's network is the learned controller [D122].** The policy layer and
+  its trainers are gone: no `LinearPolicy`, no `RatePolicy`, no per-room policy
+  files, no `other_proposal`. The network reads every channel the room and the
+  weather publish, gives the room's next temperature and vapour pressure, is
+  corrected by every real response, and drives nothing until the user approves
+  it in the room's settings. Approval can be withdrawn, and the network stands by
+  when the room is empty [D121 cancelled].
 
 - **`manifest.json` no longer declares a Home Assistant minimum.** hassfest
   rejects `2026.10.4` as a value for the `homeassistant` key, and a rejected

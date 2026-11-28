@@ -72,6 +72,7 @@ The comfort index is the temperature plus a part for humidity: index = temperatu
 | Occupied low, high | The band while someone is in and awake (0–50, steps of 0.5) | 23, 26 |
 | Sleep low, high | The band while the room sleeps | 20, 23 |
 | Precool low, high | The band during Precool | 23, 26 |
+| Let this room's network operate | Off by default. Off, the room's network watches and learns and the plan and PID run the room. On, while someone is in the room, the network chooses what the unit does; turn it off to withdraw approval. Nothing else can approve it [D122] |
 | Power management | Off: never limited. Guidance: the power limit is shown, never applied. Enforced: the room is held within the house's power budget during a no-grid-import window | Off |
 
 A band whose low is not below its high is refused.

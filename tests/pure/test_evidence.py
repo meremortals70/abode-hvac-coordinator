@@ -81,7 +81,7 @@ class Trace(unittest.TestCase):
     def build(self, **kw: Any) -> Any:
         base: dict[str, Any] = {
             "snapshot": SimRoom().snapshot(), "answers": answers(), "comfort": comfort(), "economics": economics(),
-            "control": control(), "other_proposal": None, "delivery": None, "limits": limits(),
+            "control": control(), "delivery": None, "limits": limits(),
             "choices": models.RoomChoices(),
         }
         base.update(kw)
@@ -150,22 +150,36 @@ class Trace(unittest.TestCase):
 
 
 class Scorecard(unittest.TestCase):
+    def spell(self, s: Any, seconds: float = 1800.0) -> None:
+        """The first half hour of an autonomy spell is not scored: it is the
+        room coming down from whatever it was left at [Prop]. Burn it before
+        the part a test measures."""
+        while seconds > 0:
+            s.observe(dt_s=30, occupied=True, index=24.6, band=(23.0, 26.0), running=False,
+                      draw_kw=None, price=None, automatic=True)
+            seconds -= 30
+
     def test_the_day_so_far_survives_a_restart(self) -> None:
         """Home Assistant restarted at 07:51 on 8 November 2026; the day so
         far was dropped. It is now stored and restored."""
         s = ev.RoomScorecard()
-        s.observe(dt_s=3600, occupied=True, index=24.0, band=(23.0, 26.0), running=True, draw_kw=1.0, price=0.3)
+        self.spell(s)
+        s.observe(dt_s=3600, occupied=True, index=24.0, band=(23.0, 26.0), running=True, draw_kw=1.0, price=0.3,
+                  automatic=True)
         stored = s.today_dict("2026-11-08")
         t = ev.RoomScorecard()
         t.restore_today(stored, "2026-11-08", "2026-11-07")
-        t.observe(dt_s=3600, occupied=True, index=27.0, band=(23.0, 26.0), running=False, draw_kw=None, price=None)
+        t.observe(dt_s=3600, occupied=True, index=27.0, band=(23.0, 26.0), running=False, draw_kw=None, price=None,
+                  automatic=True)
         d = t.end_of_day()
         self.assertEqual(d.comfort_in_band, 50.0)  # an hour in, an hour out: both hours counted
         self.assertAlmostEqual(d.cost, 0.3)
 
     def test_a_day_stored_before_midnight_becomes_yesterday(self) -> None:
         s = ev.RoomScorecard()
-        s.observe(dt_s=3600, occupied=True, index=24.0, band=(23.0, 26.0), running=False, draw_kw=None, price=None)
+        self.spell(s)
+        s.observe(dt_s=3600, occupied=True, index=24.0, band=(23.0, 26.0), running=False, draw_kw=None, price=None,
+                  automatic=True)
         t = ev.RoomScorecard()
         t.restore_today(s.today_dict("2026-11-07"), "2026-11-08", "2026-11-07")
         self.assertIsNotNone(t.yesterday)
@@ -193,10 +207,13 @@ class Scorecard(unittest.TestCase):
     def test_a_day(self) -> None:
         s = ev.RoomScorecard()
         band = (23.0, 26.0)
+        self.spell(s)
         for _ in range(60):  # 30 min occupied, in band and near the centre, not running
-            s.observe(dt_s=30, occupied=True, index=24.6, band=band, running=False, draw_kw=None, price=None)
+            s.observe(dt_s=30, occupied=True, index=24.6, band=band, running=False, draw_kw=None, price=None,
+                      automatic=True)
         for _ in range(60):  # 30 min occupied, out of the band, running at 1 kW at $0.30
-            s.observe(dt_s=30, occupied=True, index=26.5, band=band, running=True, draw_kw=1.0, price=0.3)
+            s.observe(dt_s=30, occupied=True, index=26.5, band=band, running=True, draw_kw=1.0, price=0.3,
+                      automatic=True)
         for _ in range(120):  # 1 h empty, not running
             s.observe(dt_s=30, occupied=False, index=26.5, band=band, running=False, draw_kw=1.0, price=0.3)
         s.observe(dt_s=30, occupied=False, index=None, band=None, running=True, draw_kw=1.0, price=0.3)
@@ -221,9 +238,10 @@ class Scorecard(unittest.TestCase):
 
     def test_the_band_edges_count_as_inside(self) -> None:
         s = ev.RoomScorecard()
+        self.spell(s)
         for index in (23.0, 26.0, 26.01, 22.99):
             s.observe(dt_s=30, occupied=True, index=index, band=(23.0, 26.0), running=False, draw_kw=None,
-                      price=None)
+                      price=None, automatic=True)
         self.assertAlmostEqual(s.end_of_day().comfort_in_band, 50.0)
 
     def test_a_start_just_after_midnight_counts(self) -> None:
@@ -235,8 +253,11 @@ class Scorecard(unittest.TestCase):
 
     def test_near_the_centre_is_within_0_3(self) -> None:
         s = ev.RoomScorecard()
-        s.observe(dt_s=30, occupied=True, index=24.8, band=(23.0, 26.0), running=False, draw_kw=None, price=None)
-        s.observe(dt_s=30, occupied=True, index=24.81, band=(23.0, 26.0), running=False, draw_kw=None, price=None)
+        self.spell(s)
+        s.observe(dt_s=30, occupied=True, index=24.8, band=(23.0, 26.0), running=False, draw_kw=None, price=None,
+                  automatic=True)
+        s.observe(dt_s=30, occupied=True, index=24.81, band=(23.0, 26.0), running=False, draw_kw=None, price=None,
+                  automatic=True)
         self.assertAlmostEqual(s.end_of_day().near_centre, 50.0)
 
 

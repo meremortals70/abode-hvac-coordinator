@@ -141,6 +141,10 @@ class RoomConfig:
     interior_openings: tuple[str, ...] = ()
     blinds: tuple[str, ...] = ()
     allow_blind_control: bool = DEFAULT_ALLOW_BLIND_CONTROL
+    # the user has let this room's network operate: off, it watches and
+    # learns and the plan and PID drive; on, while someone is in the room,
+    # it chooses what the unit does [D122]
+    network_approved: bool = False
     window_facing: str | None = None
     overhang_projection_m: float | None = None
     overhang_height_m: float | None = None
@@ -497,6 +501,8 @@ class Controller(StrEnum):
 
     PLAN_PID = "plan_pid"
     RL = "rl"
+    # the room's network, where the user has approved it [D122]
+    NETWORK = "network"
 
 
 @dataclass(frozen=True, slots=True)

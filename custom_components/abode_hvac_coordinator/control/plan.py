@@ -37,11 +37,12 @@ from ..const import (
     REVERSAL_REST_STEPS,
     WINDOW_FACINGS,
 )
-from ..hci import index_from_e
+from ..hci import index_from_e, rh_at_temperature
 from ..hci import vapour_pressure as _vp
 from ..linalg import add, diagonal, sandwich
 from ..model.filter import FilterStep, HeatFilter
 from ..model.humidity import H_E, HumidityFilter, moisture_figures
+from ..model.network import Network, channels
 from ..model.physics import (
     I_M,
     I_T,
@@ -80,6 +81,7 @@ class Conditions:
     outdoor_rh: float | None  # None: no exchange of moisture with outdoors is assumed
     sun_on_glass: bool
     f_clear: float
+    wind_ms: float | None = None  # the network reads it; the grey box does not
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +129,9 @@ class PlanInputs:
     # rate since its last step (control/pid.py estimate_now), so a plan made
     # between filter steps starts where the PID will measure it [Der]
     t_now: float | None = None
+    # the room's network, where the user has approved it and the room is
+    # occupied: the plan is then computed on the network's forecasts [D122]
+    network: Network | None = None
 
 
 def start_temperature(measured: float | None, estimate: float) -> float:
@@ -192,6 +197,8 @@ def conditions_ahead(
                 outdoor_rh=rh,
                 sun_on_glass=answer is SunOnWindow.ON,
                 f_clear=f if f is not None else 1.0,
+                wind_ms=(hour.wind_ms if hour is not None and hour.wind_ms is not None
+                         else snapshot.outdoor_wind_ms.value),
             )
         )
     return points
@@ -341,6 +348,7 @@ class _Fixed:
     have_moisture: bool
     u_decay: float  # e^(-5 min / (lag + delay))
     u_mean: float  # the share of the step's change in rate seen on average over it
+    network: Network | None  # the room's network, where it is in charge [D122]
 
 
 def _fixed(inp: PlanInputs, opening: float | None = None) -> _Fixed:
@@ -382,6 +390,7 @@ def _fixed(inp: PlanInputs, opening: float | None = None) -> _Fixed:
         have_moisture=mf is not None,
         u_decay=decay,
         u_mean=tau / _POINT_H * (1.0 - decay),
+        network=inp.network,
     )
 
 
@@ -733,6 +742,19 @@ def _extend(
         n.u = u_target + (n.u - u_target) * fx.u_decay
         t = p0 * n.t + p1 * n.m + g0[0] * c.outdoor + g0[1] * s + g0[2] * g + g0[3] * u
         m = p2_ * n.t + p3 * n.m + g1[0] * c.outdoor + g1[1] * s + g1[2] * g + g1[3] * u
+        if fx.network is not None:
+            # the network is the model: the room's temperature and vapour
+            # pressure are its answer, and the mass is still the model's own
+            # carried state, which it reads as an input [D122]
+            room_rh = rh_at_temperature(n.e, n.t)
+            values = channels(
+                room_t=n.t, room_rh=room_rh, room_e=n.e,
+                outdoor_t=c.outdoor, outdoor_rh=c.outdoor_rh if c.outdoor_rh is not None else room_rh,
+                outdoor_wind_ms=c.wind_ms if c.wind_ms is not None else 0.0,
+                sun_on_glass=1.0 if c.sun_on_glass else 0.0, sun_strength=s,
+                hour=c.hour, kind=action.kind, rate=u_target, mass=n.m,
+            )
+            t, n.e = fx.network.predict_state(values)
         n.t, n.m = t, m
         if fx.have_moisture:
             removed = fx.drying if action.kind is StepKind.DRY else (

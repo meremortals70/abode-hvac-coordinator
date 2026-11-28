@@ -15,7 +15,6 @@ from tests.pure._load import load
 
 plan = load("control.plan")
 pid = load("control.pid")
-rl = load("control.rl")
 arb = load("control.arbiter")
 control = load("control")
 filt = load("model.filter")
@@ -999,14 +998,25 @@ class WhoIsInCharge(unittest.TestCase):
         rc.arbiter.in_charge = models.Controller.RL
         self.assertIs(rc.in_charge, models.Controller.PLAN_PID)
 
-    def test_a_policy_alone_does_not_put_the_learner_in_charge(self) -> None:
-        # a stored policy only proposes; nothing executes its choice, so the
-        # plan and PID still drive and the sensor must not say otherwise (4.9)
-        rc = control.RoomControl()
-        rc.rl.learned = rl.RatePolicy(tuple(0.0 for _ in rl.STATE_FEATURE_NAMES))
-        rc.arbiter.in_charge = models.Controller.RL
-        self.assertIs(rc.in_charge, models.Controller.PLAN_PID)
 
+
+class NetworkIsTheModel(unittest.TestCase):
+    class Fixed:
+        """A network that always says the same room: if the plan steps it, the
+        plan's every point is that room [D122]."""
+
+        def predict_state(self, values: Any) -> tuple[float, float]:
+            return 25.0, 11.0
+
+    def test_the_plan_is_computed_on_the_networks_forecasts(self) -> None:
+        plain = plan.make_plan(inputs())
+        stepped = plan.make_plan(dataclasses.replace(inputs(), network=self.Fixed()))
+        self.assertNotEqual([p.t for p in plain.points], [p.t for p in stepped.points])
+        self.assertTrue(all(p.t == 25.0 for p in stepped.points))  # the network's own answer
+
+    def test_without_a_network_the_plan_is_the_grey_box(self) -> None:
+        plain = plan.make_plan(inputs())
+        self.assertFalse(all(p.t == 25.0 for p in plain.points))
 
 class RoomControlTests(unittest.TestCase):
     def test_cycle(self) -> None:
