@@ -92,12 +92,6 @@ CONF_SLEEP_HIGH: Final = "sleep_high"
 CONF_PRECOOL_LOW: Final = "precool_low"
 CONF_PRECOOL_HIGH: Final = "precool_high"
 CONF_POWER_MANAGEMENT: Final = "power_management"
-# the user lets this room's network operate: off it watches and learns,
-# on it chooses what the unit does while someone is in the room [D122]
-CONF_NETWORK_APPROVED: Final = "network_approved"
-# the room's own transitions before its network is fitted: a seed from that
-# room alone, never another room's figures [D104][D122]
-NETWORK_SEED_STEPS: Final = 40
 CONF_PROFILE: Final = "profile"
 
 # Room setting defaults (Section 7)
@@ -239,9 +233,6 @@ METER_MODEL_MIN_VAR_KW2: Final = (0.005) ** 2
 # floor below is that resolution, and three sigma is the same basis the
 # house-load step uses [D028][Der]
 METER_DRAW_SIGMAS: Final = 3.0  # [Der]
-# the first half hour of a day is not scored: it is the room coming down from
-# whatever it was left at, not what the day's control achieved [Prop]
-REPORT_EXCLUDE_FIRST_S: Final = 1800.0  # [Prop]
 METER_MODEL_MIN_SAMPLES: Final = 3  # [Prop] a distribution needs three readings
 # Labelled readings are what the unit has learned, not a moving window: keep
 # a bounded set so a later correction can still see the fan level it fixes.

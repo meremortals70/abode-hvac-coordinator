@@ -1,9 +1,9 @@
 """Module 5, Control: one room's controllers and the arbiter (Section 6).
 
-RoomControl sequences the plan, the PID and the arbiter, and owns the cycle's
-held state: the plan in force, the start temperature and the last running kind
-[D106]. Thermal, comfort, economic and guard decisions stay in their own
-modules.
+RoomControl sequences the plan, the PID, the learned controller and the
+arbiter, and owns the cycle's held state: the plan in force, the start
+temperature and the last running kind [D106]. Thermal, comfort, economic
+and guard decisions stay in their own modules.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from ..models import Controller, ControlResult, Plan, StepKind
 from .arbiter import Arbiter
 from .pid import Gains, Pid
 from .plan import PlanInputs, make_plan, path_now
+from .rl import RlController
 
 
 @dataclass(slots=True)
@@ -24,21 +25,21 @@ class RoomControl:
     plan: Plan | None = None
     plan_t0: float | None = None
     pid: Pid = field(default_factory=Pid)
+    rl: RlController = field(default_factory=RlController)
     arbiter: Arbiter = field(default_factory=Arbiter)
     gains: Gains | None = None
     last_kind: StepKind | None = None  # the kind the PID last held
-    # the room's network chooses the action where the user has approved it
-    # and the room is occupied; the coordinator sets this each cycle [D122]
-    network_in_charge: bool = False
 
     @property
     def in_charge(self) -> Controller:
-        """Who is driving the room: the network where the user has approved it
-        and the room is occupied, otherwise the plan and PID.
+        """Who is driving the room: the plan and PID, every cycle.
 
-        Nothing promotes itself and there is no evidence handover: the approval
-        is the user's, in the room's settings, and it can be withdrawn [D122]."""
-        return Controller.NETWORK if self.network_in_charge else Controller.PLAN_PID
+        The learner proposes and is recorded, and nothing executes its choice:
+        the handover that would let it drive is not built (4.9, [I7]). So this
+        is a fact about the code, not a rule about the learner — it changes
+        here on the day a proposal is acted on, and the arbiter's recorded
+        answer takes over from `PLAN_PID` at that point."""
+        return Controller.PLAN_PID
 
     def replan(self, inputs: PlanInputs, gains: Gains) -> Plan:
         """Every 5 minutes: the plan, and the PID's gains with it."""

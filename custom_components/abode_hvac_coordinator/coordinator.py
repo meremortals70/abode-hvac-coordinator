@@ -52,7 +52,6 @@ from .const import (
     CYCLE_S,
     DOMAIN,
     MODEL_STEP_S,
-    NETWORK_SEED_STEPS,
     RECORDER_KEEP_DAYS_DEFAULT,
     ROOM_SENSOR_GONE_REPAIR_S,
     SOLAR_FORECAST_READ_S,
@@ -67,7 +66,6 @@ from .control.plan import (
     Conditions,
     PlanInputs,
     conditions_ahead,
-    make_plan,
     start_temperature,
 )
 from .delivery import RoomDelivery
@@ -114,7 +112,6 @@ from .memory import (
 from .model import RoomModel
 from .model.forecast import ForecastInput, drift_now
 from .model.humidity import HumidityFilter, moisture_figures
-from .model.network import channels, fit
 from .model.physics import Figures, figures
 from .model.unit import (
     DrawLearner,
@@ -231,14 +228,6 @@ class RoomView:
     # [D109][D110]: small enough to record, unlike the mode sensor's model
     curves: Mapping[str, list[float]] = field(default_factory=dict)
     efforts: list[float] = field(default_factory=list)
-    # the network's report: the rolling seven days, who approved it, and what
-    # it is doing [D122]
-    network_share: float | None = None
-    network_plan_share: float | None = None
-    network_approved: bool = False
-    network_operating: bool = False
-    network_error_c: float | None = None
-    network_days: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,13 +299,6 @@ class RoomRun:
     fail_logged: bool = False
     wanted_c: float | None = None
     conditions: list[Conditions] | None = None
-    # the network's last prediction, and the channels it was made from, so
-    # the next real reading can correct it [D122]
-    network_step: tuple[list[float], tuple[float, float] | None] | None = None
-    # its first transitions, before it has enough to be fitted
-    network_seed: list[tuple[list[float], list[float]]] = field(default_factory=list)
-    # where the network would have taken the room, this cycle (learning only)
-    network_share: float | None = None
 
     def __post_init__(self) -> None:
         self.build()
@@ -1359,9 +1341,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                               budget if budget is not None else (None, False, None, "no limit"))
         run.economics = econ
         _note_ceiling(run, econ.ceiling)
-        # the user's approval, and whether anyone is in the room: only then
-        # does the network drive [D122]
-        run.control.network_in_charge = self._network_operating(run, comfort)
         heat = run.model.heat
         fig = figures(heat.z) if heat is not None else None
 
@@ -1373,7 +1352,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 g = gains(fig, heat.delay_min, heat.lag_min, actuation_minutes(step))
                 await self.hass.async_add_executor_job(run.control.replan, inputs, g)
                 run.replan = False
-                self._network_simulated(run, inputs)
 
         if run.replan and heat is not None and fig is not None and not comfort.off:
             await replan()
@@ -1395,7 +1373,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 delivered=not run.not_delivered,
             )
         run.control_result = control
-        self._network_learn(run, snap, now)
         if control is None:
             control = ControlResult(StepKind.NONE, 0.0, None, run.control.in_charge, None, None,
                                     "no plan yet: the model has no reading to plan from")
@@ -1482,7 +1459,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             last_way=next(iter(ways)) if len(ways := {self._unit_way[u] for u in units if u in self._unit_way}) == 1
             else 0,
             t_now=start_temperature(snap.room_temperature.value, _estimate_now(run, now)[0]),
-            network=run.state.network if run.control.network_in_charge else None,
             # the room's own hours: where an hour has been seen, the plan
             # expects what usually happens in it [D114]
             occupancy=tuple(
@@ -1491,102 +1467,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 for c in conds
             ),
         )
-
-
-    def _network_operating(self, run: RoomRun, comfort: ComfortResult) -> bool:
-        """Whether the room's network is driving this cycle [D122].
-
-        Three things must be true, and none is a threshold: the user has
-        approved it in the room's settings; the room is occupied, and that is
-        the room's own presence sensor alone; and Automatic control is on. A
-        room with no presence sensor counts as occupied, as it does for its
-        band, so approval is never a no-op [D068][D122]."""
-        room, snap = run.config, run.snapshot
-        if not room.network_approved or run.state.network is None:
-            return False
-        if not run.state.choices.automatic_control or comfort.off:
-            return False
-        if room.presence_sensor is None:
-            return True
-        return snap is not None and snap.presence is not None and snap.presence.value is True
-
-    def _network_learn(self, run: RoomRun, snap: Snapshot, now: datetime) -> None:
-        """The network watches: correct it with the room's real response, then
-        record what it expects next [D122].
-
-        It is corrected only by a measured reading, and only one step at a
-        time; a correction is a bounded step, so a door left open moves it a
-        little, not a rewrite [D028]. Until it has enough of the room's own
-        transitions it is not a network yet: those transitions are the seed."""
-        t, rh, heat = snap.room_temperature.value, snap.room_humidity.value, run.model.heat
-        if t is None or rh is None or heat is None:
-            return
-        state = run.state
-        e_room = vapour_pressure(t, rh)
-        if run.network_step is not None:
-            x, _predicted = run.network_step
-            if state.network is None:
-                run.network_seed.append((list(x), [t, e_room]))
-                if len(run.network_seed) >= NETWORK_SEED_STEPS:
-                    state.network = fit(run.network_seed, epochs=60)
-                    run.network_seed.clear()
-                    self.memory.learned()
-            else:
-                error = state.network.feedback(x, [t, e_room])
-                self._network_report(run, now, error=error)
-            run.network_step = None
-        action = run.control.plan.first if run.control.plan is not None else None
-        x = channels(
-            room_t=t, room_rh=rh, room_e=e_room,
-            outdoor_t=snap.outdoor_temperature.value if snap.outdoor_temperature.value is not None else t,
-            outdoor_rh=snap.outdoor_humidity.value if snap.outdoor_humidity.value is not None else rh,
-            outdoor_wind_ms=snap.outdoor_wind_ms.value or 0.0,
-            sun_on_glass=1.0 if snap.sun.on_glass else 0.0, sun_strength=snap.sun.s,
-            hour=_local_hour(now),
-            kind=action.kind if action is not None else StepKind.REST,
-            rate=action.rate if action is not None else 0.0,
-            mass=run.answers.mass if run.answers.mass is not None else t,
-        )
-        predicted = state.network.predict_state(x) if state.network is not None else None
-        run.network_step = (x, predicted)
-
-    def _network_report(self, run: RoomRun, now: datetime, *, error: float | None = None,
-                        sample: bool | None = None) -> None:
-        """The network's own record: each day's forecast error, and while it is
-        learning, the share of its predicted five-minute points that land in
-        the band. Nothing reads this to promote or demote it [D122]."""
-        day = dt_util.as_local(now).date().isoformat()
-        report = run.state.network_report
-        days = list(report.get("days") or []) if isinstance(report, Mapping) else []
-        entry = next((d for d in days if isinstance(d, dict) and d.get("day") == day), None)
-        if entry is None:
-            entry = {"day": day, "network": None, "plan": None, "samples": 0}
-            days.append(entry)
-        if error is not None and math.isfinite(error):
-            entry["error_c"] = round(float(error), 3)
-        if sample is not None:
-            n = int(entry.get("samples") or 0) + 1
-            before = float(entry["network"]) if isinstance(entry.get("network"), (int, float)) else 0.0
-            entry["samples"] = n
-            entry["network"] = round((before * (n - 1) + (1.0 if sample else 0.0)) / n, 4)
-        run.state.network_report = {"days": days[-7:]}
-        self.memory.learned()
-
-    def _network_simulated(self, run: RoomRun, inputs: PlanInputs) -> None:
-        """While the network is learning, what the plan's own optimiser would do
-        on the network's forecasts: the room it believes it would keep. The
-        first five-minute point of that path is scored against the band, and
-        nothing acts on it [D122]."""
-        network, comfort = run.state.network, run.comfort_result
-        if network is None or comfort is None or run.control.network_in_charge:
-            return
-        band = comfort.points[0] if comfort.points else None
-        if band is None:
-            return
-        simulated = make_plan(replace(inputs, network=network))
-        point = simulated.points[0]
-        self._network_report(run, simulated.made_at,
-                             sample=bool(band.required and band.low <= point.hci <= band.high))
 
     async def _act_and_record(
         self, run: RoomRun, now: datetime, states: Mapping[str, RawState], dt_s: float, system_unit: str
@@ -1673,12 +1553,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         for run in self.rooms.values():
             run.state.yesterday = run.scorecard.end_of_day()
             run.model.end_of_day(day)
-            self._network_report(run, dt_util.utcnow().replace(hour=0, minute=0), error=None)
-            days = list((run.state.network_report or {}).get("days") or [])
-            ended = next((d for d in days if isinstance(d, dict) and d.get("day") == day), None)
-            if ended is not None and run.state.yesterday is not None:
-                ended["plan"] = run.state.yesterday.comfort_in_band
-            run.state.network_report = {"days": days[-7:]}
         self.memory.learned()
 
     # ------------------------------------------------------------------
@@ -1834,34 +1708,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                       "since": arbiter.since.isoformat() if arbiter.since else None},
             curves={k: [round(x, 2) for x in v] for k, v in run.answers.curves.items()},
             efforts=[round(x, 1) for x in curve_efforts()],
-            **self._network_view(run),
         )
-
-
-    def _network_view(self, run: RoomRun) -> dict[str, Any]:
-        """The network's rolling seven days for its sensor [D122].
-
-        While it is learning its share is the simulated day (the optimiser on
-        its forecasts); once it is operating it is the real day, from the
-        scorecard. The plan's share is the real day it drove. Nothing here
-        promotes or demotes anything."""
-        days = [d for d in ((run.state.network_report or {}).get("days") or []) if isinstance(d, dict)]
-        shares = [float(d["network"]) for d in days if isinstance(d.get("network"), (int, float))]
-        plan_shares = [float(d["plan"]) for d in days if isinstance(d.get("plan"), (int, float))]
-        error = next((float(d["error_c"]) for d in reversed(days)
-                      if isinstance(d.get("error_c"), (int, float))), None)
-        operating = run.control.network_in_charge
-        real = run.scorecard.in_band_share
-        network = real if operating and real is not None else (sum(shares) / len(shares) if shares else None)
-        if operating and real is not None:
-            plan = None
-        else:
-            today = run.scorecard.in_band_share
-            values = plan_shares + ([today] if today is not None else [])
-            plan = sum(values) / len(values) if values else None
-        return {"network_share": network, "network_plan_share": plan,
-                "network_approved": run.config.network_approved, "network_operating": operating,
-                "network_error_c": error, "network_days": tuple(days)}
 
     def _house_view(self) -> HouseView:
         now = dt_util.utcnow()

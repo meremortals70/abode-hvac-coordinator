@@ -797,6 +797,72 @@ async def test_a_stored_model_learned_before_the_lag_was_held_is_relearned(
     assert run.state.model.heat is None or run.state.model.heat.lag_min <= 30.0
 
 
+async def test_a_saved_handover_without_a_policy_is_not_reported(
+    hass: HomeAssistant, hass_storage: dict[str, Any], climate_calls: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory
+) -> None:
+    """The saved note is kept, not rewritten, and the room reports the plan
+    and PID because there is no learner with a policy to be in charge: the
+    answer is derived from what exists (4.9) [I7]."""
+    from custom_components.abode_hvac_coordinator import memory as mem
+    from custom_components.abode_hvac_coordinator.control.arbiter import Arbiter
+    from custom_components.abode_hvac_coordinator.model import RoomModel
+    from custom_components.abode_hvac_coordinator.model.filter import HeatFilter
+    from custom_components.abode_hvac_coordinator.models import Controller
+
+    state = mem.RoomState(model=RoomModel(heat=HeatFilter.start(24.0)),
+                          arbiter=Arbiter(in_charge=Controller.RL))
+    hass_storage["abode_hvac_coordinator"] = {
+        "version": 1, "minor_version": 1, "key": "abode_hvac_coordinator",
+        "data": {"rooms": {ROOM_ID: mem.room_to_dict(state)}, "draw": {}},
+    }
+    set_house_states(hass)
+    await async_wait_recording_done(hass)
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _tick(hass, freezer, timedelta(seconds=30))
+    run = coordinator.rooms[ROOM_ID]
+    assert hass.states.get("sensor.office_controller").state == "plan_pid"
+    assert run.trace["in_charge"] == "plan_pid"
+    # the saved note is left alone: nothing overrode it, there was just no
+    # other controller for it to mean anything about
+    assert run.state.arbiter.in_charge is Controller.RL
+
+
+async def test_a_room_with_a_policy_proposes_beside_the_plan(
+    hass: HomeAssistant, hass_storage: dict[str, Any], climate_calls: dict[str, list[ServiceCall]],
+    freezer: FrozenDateTimeFactory
+) -> None:
+    """A fitted policy is proposed beside the plan and acted on by nobody:
+    the controller stays plan_pid, and the proposal is recorded, until the
+    arbiter hands over on evidence (4.9) [I7]."""
+    from custom_components.abode_hvac_coordinator import memory as mem
+    from custom_components.abode_hvac_coordinator.control import rl
+    from custom_components.abode_hvac_coordinator.model import RoomModel
+    from custom_components.abode_hvac_coordinator.model.filter import HeatFilter
+
+    # a policy that prefers rest by a mile, so the recorded proposal can only
+    # be rest's rate if the policy was consulted: the first allowed action is
+    # a cooling rate, not rest
+    weights = [0.0 for _ in rl.FEATURE_NAMES]
+    weights[rl.FEATURE_NAMES.index("rest")] = 10.0
+    policy = rl.LinearPolicy(tuple(weights))
+    state = mem.RoomState(model=RoomModel(heat=HeatFilter.start(24.0)), policy=policy)
+    hass_storage["abode_hvac_coordinator"] = {
+        "version": 1, "minor_version": 1, "key": "abode_hvac_coordinator",
+        "data": {"rooms": {ROOM_ID: mem.room_to_dict(state)}, "draw": {}},
+    }
+    set_house_states(hass)
+    await async_wait_recording_done(hass)
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _tick(hass, freezer, timedelta(seconds=30))
+    run = coordinator.rooms[ROOM_ID]
+    assert run.control.rl.learned is not None
+    assert run.other_proposal == pytest.approx(0.0)  # rest, chosen by the policy
+    assert hass.states.get("sensor.office_controller").state == "plan_pid"  # and not acted on
+
+
 async def test_seeding_a_room_that_has_learned_starts_from_the_beginning(
     hass: HomeAssistant, climate_calls: dict[str, list[ServiceCall]]
 ) -> None:
