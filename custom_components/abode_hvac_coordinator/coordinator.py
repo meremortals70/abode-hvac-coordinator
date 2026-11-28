@@ -65,11 +65,9 @@ from .control.pid import actuation_minutes, estimate_now, gains
 from .control.plan import (
     Conditions,
     PlanInputs,
-    allowed_actions,
     conditions_ahead,
     start_temperature,
 )
-from .control.rl import situation
 from .delivery import RoomDelivery
 from .economics import (
     GridChecks,
@@ -292,7 +290,6 @@ class RoomRun:
     comfort_result: ComfortResult | None = None
     economics: RoomEconomics | None = None
     control_result: ControlResult | None = None
-    other_proposal: float | None = None
     delivery_result: DeliveryResult | None = None
     step: RoomStep | None = None
     limits_result: LimitsResult | None = None
@@ -315,9 +312,6 @@ class RoomRun:
         comfort.occupied = self.state.occupied
         self.comfort = comfort
         self.control = RoomControl(arbiter=self.state.arbiter)
-        # a policy fitted for this room runs beside the plan and never drives
-        # it until the arbiter hands over on evidence (4.9) [I7]
-        self.control.rl.learned = self.state.policy
         self.delivery = RoomDelivery(room)
         self.limits = RoomLimits(room)
         self.act = RoomAct(room)
@@ -1379,19 +1373,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 delivered=not run.not_delivered,
             )
         run.control_result = control
-        run.other_proposal = None
-        # the heat filter is normally there (a room is seeded from history), so
-        # this guard is defensive: a stored policy without a model proposes
-        # nothing rather than failing the cycle
-        if run.control.rl.learned is not None and heat is not None and fig is not None:
-            # the learned controller proposes from the same inputs the plan
-            # sees; the proposal is recorded beside the plan and acted on by
-            # nobody until the arbiter hands over (4.9) [I7]
-            proposal_inputs = self._plan_inputs(run, now, prices, p_max, econ)
-            if proposal_inputs is not None:
-                choice = run.control.rl.propose_action(situation(proposal_inputs),
-                                                       allowed_actions(proposal_inputs))
-                run.other_proposal = choice.rate if choice is not None else None
         if control is None:
             control = ControlResult(StepKind.NONE, 0.0, None, run.control.in_charge, None, None,
                                     "no plan yet: the model has no reading to plan from")
@@ -1524,7 +1505,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         if wanted:
             run.wanted_c = wanted[0]
         run.trace = trace(snapshot=snap, answers=run.answers, comfort=comfort, economics=run.economics,
-                          control=run.control_result, other_proposal=run.other_proposal,
+                          control=run.control_result,
                           delivery=run.delivery_result, limits=result, choices=run.state.choices)
         # running as the power budget counts it: a unit running unseen with
         # its draw not yet learned leaves the day unpriced [D097]
@@ -1542,7 +1523,8 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         run.scorecard.observe(dt_s=dt_s, occupied=comfort.occupied, index=comfort.room_index, band=band,
                               running=running, draw_kw=draw,
                               price=snap.tariff_now.price if snap.tariff_now is not None else None,
-                              way=next(iter(ways)) if len(ways) == 1 else 0)
+                              way=next(iter(ways)) if len(ways) == 1 else 0,
+                              automatic=run.state.choices.automatic_control)
         weekly = run.model.trust.weekly_errors
         run.scorecard.learning = weekly[-1][1] if weekly else None
         # a sensor is present only when it was read: a unit's own reading
@@ -1691,8 +1673,12 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
     def _room_view(self, run: RoomRun) -> RoomView:
         snap, comfort = run.snapshot, run.comfort_result
         if run.failed or snap is None or comfort is None:
-            return RoomView(False, None, {}, None, None, None, None, None, None, None, None, None, None, False, False,
-                            None, None, None, run.scorecard.yesterday, {})
+            return RoomView(
+                ok=False, mode=None, trace={}, comfort_index=None, band_low=None, band_high=None, position=None,
+                target_c=None, commanded_c=None, wanted_c=None, dew_point_c=None, outdoor_dew_point_c=None,
+                outdoor_apparent_c=None, free_cooling_advised=False, condensation_risk=False, in_charge=None,
+                plan=None, learning=None, yesterday=run.scorecard.yesterday, rl_score={},
+            )
         t, rh = snap.room_temperature.value, snap.room_humidity.value
         ot, orh, ow = snap.outdoor_temperature.value, snap.outdoor_humidity.value, snap.outdoor_wind_ms.value
         band = run.trace.get("band") if isinstance(run.trace.get("band"), Mapping) else None

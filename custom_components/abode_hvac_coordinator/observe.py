@@ -738,8 +738,16 @@ class RoomObserver:
             if meter_history is not None and _fresh(power):
                 meter_history.observe_resting(now, outdoor_unit, power.value)
             return CompressorState.STOPPED, CompressorSource.HVAC_ACTION
+        # 4. the house power, watched while the head is in a working mode.
+        #    Only for a unit with no meter of its own. A meter that exists but
+        #    cannot decide is not permission to ask the house total: it cannot
+        #    see a 110 W inverter against an 800 W house, and asking it called
+        #    the office stopped while it was cooling, which held the room on
+        #    fan at 31.4 (27 November 2026). Unknown counts as running wherever
+        #    the component decides what to do [D101][D110][D120].
+        if power.tag is ValueTag.MEASURED and power.value is not None and meter_history is not None:
+            return CompressorState.UNKNOWN, CompressorSource.UNKNOWN
         memory = self._load_steps.setdefault(climate, _LoadStepMemory())
-        # 4. the house power, watched while the head is in a working mode
         _watch_power(memory, load_history, draw_kw.get(outdoor_unit), now)
         if memory.state is not CompressorState.UNKNOWN:
             return memory.state, CompressorSource.LOAD_STEP
@@ -785,9 +793,13 @@ def _watch_power(memory: _LoadStepMemory, load_history: LoadHistory, draw: float
     # start, and those 3 minutes are where the power stands with it stopped
     if level - before >= step:
         memory.state, memory.base = CompressorState.RUNNING, before
-    elif memory.state is CompressorState.UNKNOWN and before - level >= step:
-        # seen falling before it was seen rising: it was running and stopped
-        memory.state, memory.base = CompressorState.STOPPED, level
+    # No stop is taken from a fall alone. A stop is the load coming back to
+    # where it stood with the compressor stopped, which needs a known base;
+    # without one the answer is unknown, and unknown counts as running
+    # wherever the component decides what to do [D101]. A low inverter
+    # slowing while the room is still hot is exactly a fall with no base,
+    # and calling it a stop held the office on fan while it was 5 points
+    # above its band (27 November 2026).
 
 
 def _str_or_none(value: Any) -> str | None:

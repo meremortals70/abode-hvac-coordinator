@@ -357,14 +357,35 @@ class Compressor(unittest.TestCase):
         h = build(observer=obs, load_history=hist).heads[0]
         self.assertEqual(h.compressor, CS.STOPPED)  # still as the mode left it
 
-    def test_seen_falling_first_it_was_running(self) -> None:
-        """After a restart a head already in cool is not known; a fall in
-        the power before any rise says it was running and stopped."""
+    def test_seen_falling_first_is_not_a_stop(self) -> None:
+        """After a restart a head already in cool is not known, and a fall in
+        the power is NOT the compressor stopping: a stop is the load coming
+        back to where it stood with the compressor stopped, and without that
+        level the answer stays unknown, which counts as running [D101].
+
+        The office, 27 November 2026: cool at 2.16 C/h, the inverter slowed
+        from 1.31 kW to 0.85 kW while the room stayed at 27 C and the head
+        stayed in cool. That fall was taken for a stop, the minimum rest then
+        barred every start for five minutes, and the room sat on fan at 31.4
+        against a 25.5-28.0 band."""
         obs = observe.RoomObserver(room())
         h = build(observer=obs, load_history=self._power([1.2] * 8)).heads[0]
         self.assertEqual(h.compressor, CS.UNKNOWN)
         h = build(observer=obs, load_history=self._power([1.2] * 8 + [0.6, 0.6])).heads[0]
-        self.assertEqual((h.compressor, h.compressor_source), (CS.STOPPED, SRC.LOAD_STEP))
+        self.assertEqual((h.compressor, h.compressor_source), (CS.UNKNOWN, SRC.UNKNOWN))
+
+    def test_the_office_slow_inverter_after_a_restart_is_never_a_stop(self) -> None:
+        """The office's own series while it sat on fan (27 November 2026,
+        12:35 to 12:40 local): the head in cool, the load at 1.31 kW, the
+        inverter slowing to 0.85-0.90 kW. The compressor never stopped, so
+        the observer must not say it did."""
+        obs = observe.RoomObserver(room())
+        series = [0.68, 0.89, 0.69, 0.68, 0.74, 0.95, 0.84, 0.69, 0.68, 0.99, 0.83,
+                  0.67, 0.72, 1.02, 1.31, 1.28, 1.31, 1.40, 1.30, 1.18, 1.16, 1.25,
+                  0.90, 0.96, 0.85, 0.99, 0.88, 1.08, 1.30, 0.89, 0.85, 1.06, 1.32, 1.06]
+        h = build(observer=obs, load_history=self._power(series)).heads[0]
+        self.assertIn(h.compressor, (CS.RUNNING, CS.UNKNOWN))
+        self.assertIsNot(h.compressor, CS.STOPPED)
 
 
 class Sun(unittest.TestCase):
@@ -553,6 +574,19 @@ class MeteredCompressor(unittest.TestCase):
         learned where this unit rests cannot call that a stop [D101][D110]."""
         s = build(states=self.states("110"), unit_meters={"own:climate.office": "sensor.meter"},
                   draw_kw={"own:climate.office": 1.2})
+        self.assertIsNot(s.heads[0].compressor, CS.STOPPED)
+
+    def test_a_metered_unit_is_never_judged_by_the_house_total(self) -> None:
+        """The office has its own meter. When that meter cannot decide, the
+        house total is not asked: it cannot see 110 W against 900 W, and
+        asking it is what put the room on fan at 31.4 (27 November 2026)."""
+        unit = "own:climate.office"
+        hist = observe.LoadHistory()
+        for i, kw in enumerate([0.68, 0.89, 0.69, 0.68, 0.74, 0.95, 0.84, 0.69, 0.68, 0.99, 0.83,
+                                1.31, 1.28, 1.31, 1.40, 1.30, 1.18, 1.16, 1.25, 0.90, 0.96, 0.85, 0.88]):
+            hist.add(NOW + timedelta(seconds=30 * i), kw)
+        s = build(states=self.states("110"), load_history=hist,
+                  unit_meters={unit: "sensor.meter"}, draw_kw={unit: 0.6})
         self.assertIsNot(s.heads[0].compressor, CS.STOPPED)
 
     def test_a_stale_reading_does_not_teach_the_unit_where_its_fan_sits(self) -> None:
