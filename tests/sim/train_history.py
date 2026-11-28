@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The room's own recorded past: its readings, its unit and its stored model.
 
 This is the reader the network's seed is built on. Nothing here decides

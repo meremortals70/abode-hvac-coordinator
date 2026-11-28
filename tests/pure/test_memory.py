@@ -16,7 +16,6 @@ eco = load("economics")
 models = load("models")
 model = load("model")
 filt = load("model.filter")
-arb = load("control.arbiter")
 unit = load("model.unit")
 
 T0 = datetime(2026, 10, 28, 12, 0, tzinfo=UTC)
@@ -48,12 +47,10 @@ def learned_state() -> Any:
             rm.five_minutes(sim.now)
     rm.unit.u_min = 1.3
     rm.trust.weekly_errors.append(("2026-W43", 0.05))
-    a = arb.Arbiter()
-    a.wins.extend([True, False])
     choices = models.RoomChoices(automatic_control=False, automatic_vane_control=True,
                                  comfort_mode=models.ComfortMode.SLEEP, leave_pressed_at=T0,
                                  precool_ready_by=T0 + timedelta(hours=1))
-    return mem.RoomState(model=rm, arbiter=a, choices=choices, occupied=True, profile=PROFILE,
+    return mem.RoomState(model=rm, choices=choices, occupied=True, profile=PROFILE,
                          yesterday=models.DayScore(98.5, 40.0, 0.5, 1.25), commanded_c=21.5)
 
 
@@ -68,7 +65,6 @@ class Kept(unittest.TestCase):
         self.assertEqual(r.model.humidity.z, s.model.humidity.z)
         self.assertEqual(r.model.unit.u_min, 1.3)
         self.assertEqual(r.model.trust.weekly_errors, [("2026-W43", 0.05)])
-        self.assertEqual(list(r.arbiter.wins), [True, False])
         self.assertEqual(r.choices, s.choices)  # [D049][D058][D088][I8]
         self.assertEqual((r.occupied, r.profile, r.yesterday), (True, PROFILE, s.yesterday))  # [D068][D048]
         # the setpoint last sent survives a restart, so the control is not
@@ -83,12 +79,13 @@ class Kept(unittest.TestCase):
 
         found = keys(mem.room_to_dict(learned_state()))
         self.assertFalse({"pid", "integral"} & found)  # [D031]
-        self.assertTrue({"heat", "arbiter", "choices"} <= found)
+        self.assertTrue({"heat", "trust", "choices"} <= found)
 
     def test_a_new_room(self) -> None:
         r = mem.room_from_dict(mem.room_to_dict(mem.RoomState()))
         self.assertIsNone(r.model.heat)
         self.assertEqual((r.choices, r.occupied, r.profile, r.yesterday), (models.RoomChoices(), None, None, None))
+
 
 if __name__ == "__main__":
     unittest.main()

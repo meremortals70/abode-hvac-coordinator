@@ -226,7 +226,6 @@ class RoomView:
     plan: Mapping[str, Any] | None
     learning: float | None
     yesterday: DayScore | None
-    rl_score: Mapping[str, Any]
     # the room's learned curves, rates in C/h at the efforts the plan asks
     # [D109][D110]: small enough to record, unlike the mode sensor's model
     curves: Mapping[str, list[float]] = field(default_factory=dict)
@@ -329,7 +328,7 @@ class RoomRun:
         comfort = RoomComfort(room)
         comfort.occupied = self.state.occupied
         self.comfort = comfort
-        self.control = RoomControl(arbiter=self.state.arbiter)
+        self.control = RoomControl()
         self.delivery = RoomDelivery(room)
         self.limits = RoomLimits(room)
         self.act = RoomAct(room)
@@ -745,7 +744,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             r.state.occupied = r.comfort.occupied
             r.state.yesterday = r.scorecard.yesterday
             r.state.today = r.scorecard.today_dict(dt_util.as_local(dt_util.utcnow()).date().isoformat())
-            r.state.arbiter = r.control.arbiter
             rooms[rid] = r.state
         self.house_state.grid = self.grid.as_dict() if self.grid is not None else {}
         self.house_state.meters = self.meters
@@ -1140,8 +1138,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         run.comfort_result = comfort
 
     async def _hour(self, run: RoomRun, now: datetime) -> None:
-        """Every hour: Model's trust check; the arbiter hands down at once
-        if trust is lost [I7]."""
+        """Every hour: Model's trust check."""
         snap = run.snapshot
         assert snap is not None
         heat = run.model.heat
@@ -1163,7 +1160,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         t_now = t if heat is not None else None
         model = await self._in_executor(run, lambda m: m.hour(now, t_now, rest, e_now))
         if trusted and not model.trust.trusted:
-            run.control.arbiter.lost_trust(now)
+            run.control.network_in_charge = False
 
     async def _in_executor(self, run: RoomRun, step: Callable[[RoomModel], object]) -> RoomModel:
         """A model step too heavy for the event loop, run in the executor on
@@ -1667,9 +1664,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         )
 
     def _midnight(self, day: str) -> None:
-        """Every day at midnight: the scorecard and the model's day [Prop].
-        The arbiter's daily comparison needs the learned controller's
-        policy, which does not exist yet (4.9) [NYE], so it is not run."""
+        """Every day at midnight: the scorecard and the model's day [Prop]."""
         for run in self.rooms.values():
             run.state.yesterday = run.scorecard.end_of_day()
             run.model.end_of_day(day)
@@ -1803,12 +1798,11 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 ok=False, mode=None, trace={}, comfort_index=None, band_low=None, band_high=None, position=None,
                 target_c=None, commanded_c=None, wanted_c=None, dew_point_c=None, outdoor_dew_point_c=None,
                 outdoor_apparent_c=None, free_cooling_advised=False, condensation_risk=False, in_charge=None,
-                plan=None, learning=None, yesterday=run.scorecard.yesterday, rl_score={},
+                plan=None, learning=None, yesterday=run.scorecard.yesterday,
             )
         t, rh = snap.room_temperature.value, snap.room_humidity.value
         ot, orh, ow = snap.outdoor_temperature.value, snap.outdoor_humidity.value, snap.outdoor_wind_ms.value
         band = run.trace.get("band") if isinstance(run.trace.get("band"), Mapping) else None
-        arbiter = run.control.arbiter
         return RoomView(
             ok=True,
             mode=mode_state(run.limits_result, comfort),
@@ -1830,8 +1824,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
             plan=run.trace.get("plan"),
             learning=run.scorecard.learning,
             yesterday=run.scorecard.yesterday,
-            rl_score={"reason": arbiter.last_reason, "wins": [w for w in arbiter.wins],
-                      "since": arbiter.since.isoformat() if arbiter.since else None},
             curves={k: [round(x, 2) for x in v] for k, v in run.answers.curves.items()},
             efforts=[round(x, 1) for x in curve_efforts()],
             **self._network_view(run),
@@ -2117,7 +2109,6 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 "moisture": _moisture_for_diagnostics(run.model.humidity),
                 "plan": run.trace.get("plan"),
                 "in_charge": run.control.in_charge.value,
-                "arbiter": run.control.arbiter.as_dict(),
                 "yesterday": run.scorecard.as_dict(),
                 "compressors": run.trace.get("compressors"),
                 "trace": run.trace,

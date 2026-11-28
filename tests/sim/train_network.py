@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Seed the room's network on its own recorded behaviour, and measure it.
 
 The network is a mathematical model of the room with feedback: every input

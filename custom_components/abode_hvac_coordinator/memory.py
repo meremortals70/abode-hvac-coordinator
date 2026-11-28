@@ -27,7 +27,6 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .control.arbiter import Arbiter
 from .model import RoomModel
 from .model.filter import HeatFilter
 from .model.humidity import HumidityFilter
@@ -64,7 +63,6 @@ class RoomState:
     """Everything Memory keeps for one room. NOT the PID's integral [D031]."""
 
     model: RoomModel = field(default_factory=RoomModel)
-    arbiter: Arbiter = field(default_factory=Arbiter)
     choices: RoomChoices = field(default_factory=RoomChoices)
     occupied: bool | None = None  # [D068]
     commanded_c: float | None = None  # the setpoint last sent, C [D049]
@@ -211,7 +209,6 @@ def room_to_dict(s: RoomState) -> dict[str, Any]:
         "humidity": m.humidity.as_dict() if m.humidity is not None else None,
         "unit": m.unit.as_dict(),
         "trust": m.trust.as_dict(),
-        "arbiter": s.arbiter.as_dict(),
         "choices": choices_to_dict(s.choices),
         "occupied": s.occupied,
         "commanded_c": s.commanded_c,
@@ -246,7 +243,6 @@ def room_from_dict(data: Mapping[str, Any]) -> RoomState:
         occupancy=OccupancyProfile.from_dict(data.get("occupancy") or {}),
         commanded_c=_finite(data.get("commanded_c")),
         model=model,
-        arbiter=Arbiter.from_dict(part("arbiter") or {}),
         choices=choices_from_dict(part("choices") or {}),
         occupied=occupied if isinstance(occupied, bool) else None,
         profile=profile_from_dict(p) if (p := part("profile")) is not None else None,

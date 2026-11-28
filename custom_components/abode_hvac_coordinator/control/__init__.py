@@ -1,7 +1,7 @@
-"""Module 5, Control: one room's controllers and the arbiter (Section 6).
+"""Module 5, Control: the plan and the PID (Section 6).
 
-RoomControl sequences the plan, the PID and the arbiter, and owns the cycle's
-held state: the plan in force, the start temperature and the last running kind
+RoomControl sequences the plan and the PID, and owns the cycle's held
+state: the plan in force, the start temperature and the last running kind
 [D106]. Thermal, comfort, economic and guard decisions stay in their own
 modules.
 """
@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from ..models import Controller, ControlResult, Plan, StepKind
-from .arbiter import Arbiter
 from .pid import Gains, Pid
 from .plan import PlanInputs, make_plan, path_now
 
@@ -24,7 +23,6 @@ class RoomControl:
     plan: Plan | None = None
     plan_t0: float | None = None
     pid: Pid = field(default_factory=Pid)
-    arbiter: Arbiter = field(default_factory=Arbiter)
     gains: Gains | None = None
     last_kind: StepKind | None = None  # the kind the PID last held
     # the room's network chooses the action where the user has approved it

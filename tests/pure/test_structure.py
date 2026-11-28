@@ -21,8 +21,7 @@ CYCLE = [
                "model/humidity.py", "model/trust.py", "model/forecast.py"]),
     ("comfort", ["comfort.py"]),
     ("economics", ["economics.py"]),
-    ("control", ["control/__init__.py", "control/plan.py", "control/pid.py", "control/rl.py",
-                 "control/arbiter.py"]),
+    ("control", ["control/__init__.py", "control/plan.py", "control/pid.py"]),
     ("delivery", ["delivery.py"]),
     ("limits", ["limits.py"]),
 ]

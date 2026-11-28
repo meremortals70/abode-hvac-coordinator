@@ -546,11 +546,7 @@ def _opening_advice(inp: PlanInputs, start: _Node, best: _Node, fx: _Fixed, w: f
 @dataclass(slots=True)
 class _Prepared:
     """Everything a decision needs before an action is chosen: the fixed
-    model, the starting room, the prices, and the actions allowed first.
-
-    One copy is made per replan and shared by every candidate action, so a
-    policy can be given each action's path without rebuilding the forecast
-    machinery for each one."""
+    model, the starting room, the prices, and the actions allowed first."""
 
     fx: _Fixed
     start: _Node
@@ -628,33 +624,6 @@ def _prepare(inp: PlanInputs) -> _Prepared:
             blocked.setdefault(action.kind, bar)
     return _Prepared(fx=fx, start=start, w=w, c_start=c_start, actions=actions,
                      allowed=allowed, draws=draws, blocked=blocked)
-
-
-def allowed_actions(inp: PlanInputs) -> list[PlanAction]:
-    """The actions that may go first: the minimum run and rest and the
-    reversal rule have said which are barred, and why [D016][D102].
-
-    A learned policy may choose only among these; the constraint is a fact
-    about the equipment, not a preference the policy may learn away."""
-    return list(_prepare(inp).allowed)
-
-
-def evaluate_actions(inp: PlanInputs, actions: list[PlanAction] | None = None) -> dict[PlanAction, Plan]:
-    """EACH CANDIDATE ACTION with the half-hour path it would take: the
-    forecast the plan would have made had it chosen that action first.
-
-    This is what a learned policy is scored on, and it decides nothing by
-    itself: the plan still chooses by its own calculation [I7][4.9]. The
-    path is the one the PID follows, so an action chosen by a policy is
-    held exactly as the plan's own choice is."""
-    prep = _prepare(inp)
-    chosen = list(prep.allowed if actions is None else actions)
-    out: dict[PlanAction, Plan] = {}
-    for action in chosen:
-        draw_kw = prep.draws[action] if action in prep.draws else draw_of(inp, action)
-        node = _extend(prep.start, action, 0, inp, prep.fx, prep.w, draw_kw)
-        out[action] = _as_plan(inp.now, node, {action: node}, prep.w, prep.c_start)
-    return out
 
 
 def make_plan(inp: PlanInputs) -> Plan:

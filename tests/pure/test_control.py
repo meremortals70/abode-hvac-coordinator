@@ -1,4 +1,4 @@
-"""control/: the plan, the PID, the learned controller and the arbiter (Module 5)."""
+"""control/: the plan, the PID and the network (Module 5)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from tests.pure._load import load
 
 plan = load("control.plan")
 pid = load("control.pid")
-arb = load("control.arbiter")
 control = load("control")
 filt = load("model.filter")
 unit = load("model.unit")
@@ -933,70 +932,6 @@ class PidTests(unittest.TestCase):
         before = step(p, 1, t_est=25.1).u
         after = step(p, 2, t_est=25.1, g=pid.Gains(kp=3.0, ti=0.5, td=0.1)).u
         self.assertAlmostEqual(after, before, places=9)
-
-
-def day(rl_out: float, rl_cost: float, plan_out: float = 0.0, plan_cost: float = 1.0, fidelity: float = 0.1,
-        other: bool = True) -> Any:
-    plan_score = arb.DayScore(plan_out, plan_cost)
-    return arb.DayResult("d", plan_score, plan_score, fidelity, arb.DayScore(rl_out, rl_cost) if other else None)
-
-
-class Arbiter(unittest.TestCase):
-    def test_hand_up_needs_trust_and_eleven_wins(self) -> None:
-        a = arb.Arbiter()
-        for i in range(14):
-            a.end_of_day(day(0.0, 0.5 if i >= 3 else 2.0), True, 14, NOW)
-        self.assertIs(a.in_charge, models.Controller.RL)  # 11 of 14
-        b = arb.Arbiter()
-        for i in range(14):
-            b.end_of_day(day(0.0, 0.5 if i >= 4 else 2.0), True, 14, NOW)
-        self.assertIs(b.in_charge, models.Controller.PLAN_PID)  # 10 of 14
-        c = arb.Arbiter()
-        for _ in range(14):
-            c.end_of_day(day(0.0, 0.5), True, 13, NOW)
-        self.assertIs(c.in_charge, models.Controller.PLAN_PID)  # 13 days of trust
-
-    def test_a_win_needs_no_more_time_outside_and_a_lower_cost(self) -> None:
-        self.assertTrue(arb.rl_wins(arb.DayScore(5, 0.9), arb.DayScore(5, 1.0)))
-        self.assertFalse(arb.rl_wins(arb.DayScore(6, 0.1), arb.DayScore(5, 1.0)))
-        self.assertFalse(arb.rl_wins(arb.DayScore(5, 1.0), arb.DayScore(5, 1.0)))
-
-    def test_unfaithful_days_and_no_policy_do_not_count(self) -> None:
-        a = arb.Arbiter()
-        a.end_of_day(day(0.0, 0.1, fidelity=0.31), True, 14, NOW)
-        a.end_of_day(day(0.0, 0.1, other=False), True, 14, NOW)
-        self.assertEqual(list(a.wins), [None, None])
-
-    def test_hand_down(self) -> None:
-        a = arb.Arbiter(in_charge=models.Controller.RL)
-        a.end_of_day(day(0.0, 0.5), False, 14, NOW)
-        self.assertIs(a.in_charge, models.Controller.PLAN_PID)
-        b = arb.Arbiter(in_charge=models.Controller.RL)
-        # RL in charge: its real day is in_charge; the plan is simulated as the other
-        lose = arb.DayResult("d", arb.DayScore(0, 2.0), arb.DayScore(0, 2.0), 0.1, arb.DayScore(0, 1.0))
-        b.end_of_day(lose, True, 14, NOW)
-        self.assertIs(b.in_charge, models.Controller.RL)
-        b.end_of_day(lose, True, 14, NOW)
-        self.assertIs(b.in_charge, models.Controller.PLAN_PID)
-        self.assertTrue(b.handed_over)
-        c = arb.Arbiter(in_charge=models.Controller.RL)
-        c.lost_trust(NOW)
-        self.assertIs(c.in_charge, models.Controller.PLAN_PID)
-
-    def test_round_trip(self) -> None:
-        a = arb.Arbiter()
-        a.end_of_day(day(0.0, 0.5), True, 14, NOW)
-        b = arb.Arbiter.from_dict(a.as_dict())
-        self.assertEqual((b.in_charge, list(b.wins), b.plan_streak), (a.in_charge, list(a.wins), a.plan_streak))
-
-
-class WhoIsInCharge(unittest.TestCase):
-    def test_without_a_policy_the_plan_and_pid_are_in_charge(self) -> None:
-        # a saved handover cannot be reported while there is no learner to be
-        # in charge: it is not overridden, there is simply nothing else (4.9)
-        rc = control.RoomControl()
-        rc.arbiter.in_charge = models.Controller.RL
-        self.assertIs(rc.in_charge, models.Controller.PLAN_PID)
 
 
 

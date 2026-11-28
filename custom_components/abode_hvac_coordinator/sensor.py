@@ -115,7 +115,7 @@ ROOM_SENSORS: tuple[RoomSensorDescription, ...] = (
         options=[c.value for c in Controller],
         entity_category=EntityCategory.DIAGNOSTIC,
         value=lambda v: v.in_charge,
-        attributes=lambda v: {"plan": v.plan, **v.rl_score},
+        attributes=lambda v: {"plan": v.plan},
     ),
     RoomSensorDescription(
         key="learning",

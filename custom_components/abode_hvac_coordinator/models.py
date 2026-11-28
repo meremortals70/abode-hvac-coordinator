@@ -500,7 +500,6 @@ class Controller(StrEnum):
     """Which controller is in charge (4.9)."""
 
     PLAN_PID = "plan_pid"
-    RL = "rl"
     # the room's network, where the user has approved it [D122]
     NETWORK = "network"
 

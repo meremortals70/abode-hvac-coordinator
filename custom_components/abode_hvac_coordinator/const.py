@@ -386,11 +386,6 @@ PLAN_MARGIN_SIGMA: Final = 1.0  # margin inside the band, in forecast sigmas [Pr
 # this many half-hour steps [D102].
 REVERSAL_REST_STEPS: Final = 2  # one hour
 PLAN_START_COST_SHARE: Final = 0.5  # c_start = 0.5 p_max D1 x 1 h [Prop][Sim][NYE]
-ARBITER_HAND_UP_TRUST_DAYS: Final = 14  # [Prop][NYE]
-ARBITER_HAND_UP_WINS: Final = 11  # of the last 14 [Prop][Der]
-ARBITER_WINDOW_DAYS: Final = 14  # [Prop]
-ARBITER_HAND_DOWN_DAYS: Final = 2  # [Prop]
-ARBITER_FIDELITY_C: Final = 0.3  # [Prop][NYE]
 # The PID's delay is the learned delay plus half the interval at which the
 # setpoint can actually change: a sampled controller acts on average half
 # an interval late (decision of 27 October 2026).
