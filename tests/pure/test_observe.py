@@ -742,3 +742,26 @@ class MeterEvidence(unittest.TestCase):
         self.assertEqual(readings["u1"], (True, True))
         self.assertEqual(readings["u2"], (False, True))
 
+    def test_a_working_mode_with_fan_level_power_is_stopped(self) -> None:
+        """Head mode and power are read together. A head that says cooling but
+        draws fan-level power is not running its compressor [D120]."""
+        unit = "own:climate.office"
+        meters = observe.UnitMeters()
+        for i, w in enumerate((12, 9, 17, 25, 13)):
+            when = NOW + timedelta(seconds=30 * i)
+            meters.add(when, unit, w / 1000.0)
+            meters.observe_resting(when, unit, w / 1000.0)
+        states = base_states()
+        states["climate.office"] = raw("climate.office", "cool", temperature=23.0,
+                                       current_temperature=24.0, fan_mode="auto")
+        states["sensor.meter"] = raw("sensor.meter", "4", unit_of_measurement="W")
+        s = build(states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters)
+        self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
+                         (CS.STOPPED, SRC.METER))
+        states["sensor.meter"] = raw("sensor.meter", "10", unit_of_measurement="W")
+        s = build(states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters)
+        self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
+                         (CS.STOPPED, SRC.METER))
+

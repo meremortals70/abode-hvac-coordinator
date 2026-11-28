@@ -725,10 +725,20 @@ class RoomObserver:
         # 2. the meter on this unit's circuit MEASURED [D110][D120]. Its
         # reading is weighed against the unit's own learned stopped and
         # running distributions; it is silent where neither explains it.
+        # Read with the head's mode: in a working mode, power at this unit's
+        # own learned fan level means the compressor is not running.
         if (power.tag is ValueTag.MEASURED and power.value is not None and meter_history is not None):
-            state, _ = meter_history.believe(outdoor_unit, power.value, draw_kw.get(outdoor_unit))
+            kw = power.value
+            state, _ = meter_history.believe(outdoor_unit, kw, draw_kw.get(outdoor_unit))
             if state is not None:
                 return state, CompressorSource.METER
+            resting = meter_history.resting(outdoor_unit)
+            if resting is not None:
+                noise = meter_history.noise(outdoor_unit)
+                band = 3.0 * math.sqrt(max((noise * noise) if noise is not None else 0.0,
+                                            METER_MODEL_MIN_VAR_KW2))
+                if kw <= resting + band:
+                    return CompressorState.STOPPED, CompressorSource.METER
         # 3. hvac_action reported [D025], another label for the meter model
         if action in _ACTION_RUNNING:
             if meter_history is not None and _fresh(power):
