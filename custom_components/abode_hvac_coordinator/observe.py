@@ -739,8 +739,12 @@ class RoomObserver:
             resting = meter_history.resting(outdoor_unit)
             noise = meter_history.noise(outdoor_unit)
             floor = resting if resting is not None else 0.0
-            band = 3.0 * math.sqrt(max((noise * noise) if noise is not None else 0.0,
-                                        METER_MODEL_MIN_VAR_KW2))
+            sigma = math.sqrt(max((noise * noise) if noise is not None else 0.0,
+                                  METER_MODEL_MIN_VAR_KW2))
+            # No learned resting level: only the noise floor can say "stopped",
+            # so take a wider margin. A learned resting level keeps the tight
+            # band around that unit's own fan [D120].
+            band = (6.0 if resting is None else 3.0) * sigma
             if kw <= floor + band:
                 return CompressorState.STOPPED, CompressorSource.METER
         # 3. hvac_action reported [D025], another label for the meter model

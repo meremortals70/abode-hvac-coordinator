@@ -729,7 +729,7 @@ class MeterEvidence(unittest.TestCase):
         states["climate.den"] = raw("climate.den", "cool", temperature=23.0,
                                     current_temperature=24.0, fan_mode="auto", hvac_action="cooling")
         states["sensor.meter1"] = raw("sensor.meter1", "1300", unit_of_measurement="W")
-        states["sensor.meter2"] = raw("sensor.meter2", "25", unit_of_measurement="W")
+        states["sensor.meter2"] = raw("sensor.meter2", "35", unit_of_measurement="W")
         meters = observe.UnitMeters()
         for i, w in enumerate((10, 20, 30)):
             when = NOW + timedelta(seconds=30 * i)
@@ -737,7 +737,7 @@ class MeterEvidence(unittest.TestCase):
             meters.observe_resting(when, "u1", w / 1000.0)
         snap = build(states=states, r=room(heads=heads),
                      unit_meters={"u1": "sensor.meter1", "u2": "sensor.meter2"},
-                     meter_history=meters, draw_kw={"u1": 1.2, "u2": 1.2})
+                     meter_history=meters, draw_kw={"u1": 1.2})
         readings = {unit: (used, ran) for unit, _kw, used, ran in filt._meter_readings(snap)}
         self.assertEqual(readings["u1"], (True, True))
         self.assertEqual(readings["u2"], (False, True))
