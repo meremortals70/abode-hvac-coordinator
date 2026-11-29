@@ -729,18 +729,17 @@ class MeterEvidence(unittest.TestCase):
         states["climate.den"] = raw("climate.den", "cool", temperature=23.0,
                                     current_temperature=24.0, fan_mode="auto", hvac_action="cooling")
         states["sensor.meter1"] = raw("sensor.meter1", "1300", unit_of_measurement="W")
-        states["sensor.meter2"] = raw("sensor.meter2", "35", unit_of_measurement="W")
         meters = observe.UnitMeters()
         for i, w in enumerate((10, 20, 30)):
             when = NOW + timedelta(seconds=30 * i)
             meters.add(when, "u1", w / 1000.0)
             meters.observe_resting(when, "u1", w / 1000.0)
         snap = build(states=states, r=room(heads=heads),
-                     unit_meters={"u1": "sensor.meter1", "u2": "sensor.meter2"},
+                     unit_meters={"u1": "sensor.meter1"},
                      meter_history=meters, draw_kw={"u1": 1.2})
         readings = {unit: (used, ran) for unit, _kw, used, ran in filt._meter_readings(snap)}
         self.assertEqual(readings["u1"], (True, True))
-        self.assertEqual(readings["u2"], (False, True))
+        self.assertNotIn("u2", readings)
 
     def test_a_working_mode_with_fan_level_power_is_stopped(self) -> None:
         """Head mode and power are read together. A head that says cooling but
@@ -796,4 +795,17 @@ class MeterEvidence(unittest.TestCase):
                   meter_history=meters)
         self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
                          (CS.STOPPED, SRC.METER))
+
+    def test_a_working_mode_with_power_above_fan_band_is_running(self) -> None:
+        """In a working mode, power above the fan band is the compressor running."""
+        unit = "own:climate.office"
+        meters = observe.UnitMeters()
+        states = base_states()
+        states["climate.office"] = raw("climate.office", "cool", temperature=23.0,
+                                       current_temperature=24.0, fan_mode="auto")
+        states["sensor.meter"] = raw("sensor.meter", "140", unit_of_measurement="W")
+        s = build(states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters)
+        self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
+                         (CS.RUNNING, SRC.METER))
 

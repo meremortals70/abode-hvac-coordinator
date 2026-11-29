@@ -231,10 +231,11 @@ class MeterMergeAndLabels(unittest.TestCase):
         self.build(frequency="1", meters=meters)  # running
         self.assertEqual([round(v, 3) for _, v in meters.run_samples["u1"]], [0.9])
 
-    def test_an_hvac_action_that_is_not_running_labels_the_meter_as_stopped(self) -> None:
+    def test_power_above_fan_band_overrides_idle_hvac_action(self) -> None:
         meters = observe.UnitMeters()
-        self.build(action="idle", meters=meters)
-        self.assertEqual([round(v, 3) for _, v in meters.rest_samples["u1"]], [0.9])
+        snap = self.build(action="idle", watts="900", meters=meters)
+        self.assertEqual((snap.heads[0].compressor, snap.heads[0].compressor_source),
+                         (models.CompressorState.RUNNING, models.CompressorSource.METER))
 
     def test_a_merged_replay_keeps_time_order_and_the_newest(self) -> None:
         live, replay = observe.UnitMeters(), observe.UnitMeters()

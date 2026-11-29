@@ -747,6 +747,9 @@ class RoomObserver:
             band = (6.0 if resting is None else 3.0) * sigma
             if kw <= floor + band:
                 return CompressorState.STOPPED, CompressorSource.METER
+            # Working mode + power above the fan band = compressor running.
+            # The meter reading is understood, not left as unknown [D120].
+            return CompressorState.RUNNING, CompressorSource.METER
         # 3. hvac_action reported [D025], another label for the meter model
         if action in _ACTION_RUNNING:
             if meter_history is not None and _fresh(power):
@@ -757,12 +760,7 @@ class RoomObserver:
                 meter_history.observe_resting(now, outdoor_unit, power.value)
             return CompressorState.STOPPED, CompressorSource.HVAC_ACTION
         # 4. the house power, watched while the head is in a working mode.
-        #    Only for a unit with no meter of its own. A meter that exists but
-        #    cannot decide is not permission to ask the house total: it cannot
-        #    see a 110 W inverter against an 800 W house, and asking it called
-        #    the office stopped while it was cooling, which held the room on
-        #    fan at 31.4 (27 November 2026). Unknown counts as running wherever
-        #    the component decides what to do [D101][D110][D120].
+        #    Only for a unit with no meter of its own.
         if power.tag is ValueTag.MEASURED and power.value is not None and meter_history is not None:
             return CompressorState.UNKNOWN, CompressorSource.UNKNOWN
         memory = self._load_steps.setdefault(climate, _LoadStepMemory())
