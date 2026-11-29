@@ -47,8 +47,9 @@ async def test_every_entity_and_its_registry_entry(hass: HomeAssistant,
     room_keys = {e.unique_id.removeprefix(f"{ROOM_ID}_") for e in entries if e.unique_id.startswith(ROOM_ID)}
     assert room_keys == {
         "mode", "comfort_index", "target_temperature", "commanded_setpoint", "dew_point", "settings", "controller",
-        "learning", "comfort_in_band", "near_centre", "starts_per_hour", "cost_of_comfort", "automatic_control",
-        "automatic_vane_control", "comfort_mode", "unit_mode", "fan_speed", "vertical_vane", "setpoint", "leave",
+        "learning", "network", "comfort_in_band", "near_centre", "starts_per_hour", "cost_of_comfort",
+        "automatic_control", "automatic_vane_control", "comfort_mode", "unit_mode", "fan_speed", "vertical_vane",
+        "setpoint", "leave",
     }  # no horizontal vane offered; no Precool without a presence sensor
     disabled = {e.unique_id.removeprefix(f"{ROOM_ID}_") for e in entries if e.disabled_by is not None}
     assert disabled == {"settings", "commanded_setpoint", "starts_per_hour"}

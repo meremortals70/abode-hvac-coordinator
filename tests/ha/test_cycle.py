@@ -650,9 +650,9 @@ async def test_midnight_scores_the_day(hass: HomeAssistant, climate_calls: dict[
                                        freezer: FrozenDateTimeFactory) -> None:
     set_house_states(hass)
     local = dt_util.as_local(dt_util.utcnow())
-    freezer.move_to(local.replace(hour=23, minute=58, second=0, microsecond=0))
+    freezer.move_to(local.replace(hour=23, minute=25, second=0, microsecond=0))
     await setup_entry(hass)
-    for _ in range(6):
+    for _ in range(80):
         await _tick(hass, freezer, timedelta(seconds=30))
     in_band = hass.states.get("sensor.office_comfort_in_band")
     assert in_band is not None and in_band.state != "unknown"  # yesterday's score [Prop]
