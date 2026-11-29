@@ -729,7 +729,7 @@ class MeterEvidence(unittest.TestCase):
         states["climate.den"] = raw("climate.den", "cool", temperature=23.0,
                                     current_temperature=24.0, fan_mode="auto", hvac_action="cooling")
         states["sensor.meter1"] = raw("sensor.meter1", "1300", unit_of_measurement="W")
-        states["sensor.meter2"] = raw("sensor.meter2", "900", unit_of_measurement="W")
+        states["sensor.meter2"] = raw("sensor.meter2", "25", unit_of_measurement="W")
         meters = observe.UnitMeters()
         for i, w in enumerate((10, 20, 30)):
             when = NOW + timedelta(seconds=30 * i)
@@ -760,6 +760,38 @@ class MeterEvidence(unittest.TestCase):
         self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
                          (CS.STOPPED, SRC.METER))
         states["sensor.meter"] = raw("sensor.meter", "10", unit_of_measurement="W")
+        s = build(states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters)
+        self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
+                         (CS.STOPPED, SRC.METER))
+
+    def test_a_working_mode_with_fan_level_power_is_stopped_without_rest_samples(self) -> None:
+        """4 W or 10 W in a working mode is fan, not a compressor, even before
+        the meter has learned this unit's resting level [D120]."""
+        unit = "own:climate.office"
+        meters = observe.UnitMeters()
+        states = base_states()
+        states["climate.office"] = raw("climate.office", "cool", temperature=23.0,
+                                       current_temperature=24.0, fan_mode="auto")
+        states["sensor.meter"] = raw("sensor.meter", "4", unit_of_measurement="W")
+        s = build(states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters, draw_kw={unit: 1.2})
+        self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
+                         (CS.STOPPED, SRC.METER))
+        states["sensor.meter"] = raw("sensor.meter", "10", unit_of_measurement="W")
+        s = build(states=states, unit_meters={unit: "sensor.meter"},
+                  meter_history=meters, draw_kw={unit: 1.2})
+        self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),
+                         (CS.STOPPED, SRC.METER))
+
+    def test_a_working_mode_with_fan_level_power_is_stopped_without_draw(self) -> None:
+        """4 W in a working mode is fan, even with no draw and no rest samples."""
+        unit = "own:climate.office"
+        meters = observe.UnitMeters()
+        states = base_states()
+        states["climate.office"] = raw("climate.office", "cool", temperature=23.0,
+                                       current_temperature=24.0, fan_mode="auto")
+        states["sensor.meter"] = raw("sensor.meter", "4", unit_of_measurement="W")
         s = build(states=states, unit_meters={unit: "sensor.meter"},
                   meter_history=meters)
         self.assertEqual((s.heads[0].compressor, s.heads[0].compressor_source),

@@ -361,7 +361,11 @@ class UnitMeters:
             return None, 0.0
         stopped = self._distribution(self.rest_samples.get(unit, ()))
         if stopped is None:
-            return None, 0.0
+            # no settled rest readings yet: a stopped compressor draws near
+            # nothing above the meter's own noise floor. A tight floor around
+            # zero lets an obvious fan-level reading answer while the 19:1 odds
+            # keep an ambiguous one silent [D120].
+            stopped = (0.0, METER_MODEL_MIN_VAR_KW2)
         running = self._distribution(self.run_samples.get(unit, ()))
         if running is None:
             if draw_kw is None or not math.isfinite(draw_kw) or draw_kw <= 0.0:
@@ -733,12 +737,12 @@ class RoomObserver:
             if state is not None:
                 return state, CompressorSource.METER
             resting = meter_history.resting(outdoor_unit)
-            if resting is not None:
-                noise = meter_history.noise(outdoor_unit)
-                band = 3.0 * math.sqrt(max((noise * noise) if noise is not None else 0.0,
-                                            METER_MODEL_MIN_VAR_KW2))
-                if kw <= resting + band:
-                    return CompressorState.STOPPED, CompressorSource.METER
+            noise = meter_history.noise(outdoor_unit)
+            floor = resting if resting is not None else 0.0
+            band = 3.0 * math.sqrt(max((noise * noise) if noise is not None else 0.0,
+                                        METER_MODEL_MIN_VAR_KW2))
+            if kw <= floor + band:
+                return CompressorState.STOPPED, CompressorSource.METER
         # 3. hvac_action reported [D025], another label for the meter model
         if action in _ACTION_RUNNING:
             if meter_history is not None and _fresh(power):
