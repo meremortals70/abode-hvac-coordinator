@@ -93,10 +93,10 @@ CONF_PRECOOL_LOW: Final = "precool_low"
 CONF_PRECOOL_HIGH: Final = "precool_high"
 CONF_POWER_MANAGEMENT: Final = "power_management"
 # the user lets this room's network operate: off it watches and learns,
-# on it chooses what the unit does while someone is in the room [D122]
+# on it chooses what the unit does while someone is in the room [4.9]
 CONF_NETWORK_APPROVED: Final = "network_approved"
 # the room's own transitions before its network is fitted: a seed from that
-# room alone, never another room's figures [D104][D122]
+# room alone, never another room's figures [D104][4.9]
 NETWORK_SEED_STEPS: Final = 40
 CONF_PROFILE: Final = "profile"
 

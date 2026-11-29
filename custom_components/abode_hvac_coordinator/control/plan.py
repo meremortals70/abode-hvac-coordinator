@@ -130,8 +130,12 @@ class PlanInputs:
     # between filter steps starts where the PID will measure it [Der]
     t_now: float | None = None
     # the room's network, where the user has approved it and the room is
-    # occupied: the plan is then computed on the network's forecasts [D122]
+    # occupied: the plan is then computed on the network's forecasts [4.9]
     network: Network | None = None
+    # the room's openings as they are now, one channel each, carried into the
+    # network's forecast [4.9]
+    openings: tuple[float, ...] = ()
+    interior_openings: tuple[float, ...] = ()
 
 
 def start_temperature(measured: float | None, estimate: float) -> float:
@@ -348,7 +352,7 @@ class _Fixed:
     have_moisture: bool
     u_decay: float  # e^(-5 min / (lag + delay))
     u_mean: float  # the share of the step's change in rate seen on average over it
-    network: Network | None  # the room's network, where it is in charge [D122]
+    network: Network | None  # the room's network, where it is in charge [4.9]
 
 
 def _fixed(inp: PlanInputs, opening: float | None = None) -> _Fixed:
@@ -714,10 +718,12 @@ def _extend(
         if fx.network is not None:
             # the network is the model: the room's temperature and vapour
             # pressure are its answer, and the mass is still the model's own
-            # carried state, which it reads as an input [D122]
+            # carried state, which it reads as an input [4.9]
             room_rh = rh_at_temperature(n.e, n.t)
             values = channels(
                 room_t=n.t, room_rh=room_rh, room_e=n.e,
+                presence=1.0 if inp.occupied else 0.0,
+                openings=inp.openings, interior_openings=inp.interior_openings,
                 outdoor_t=c.outdoor, outdoor_rh=c.outdoor_rh if c.outdoor_rh is not None else room_rh,
                 outdoor_wind_ms=c.wind_ms if c.wind_ms is not None else 0.0,
                 sun_on_glass=1.0 if c.sun_on_glass else 0.0, sun_strength=s,

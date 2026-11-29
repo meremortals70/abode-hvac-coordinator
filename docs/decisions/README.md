@@ -123,5 +123,3 @@ One file per rule of Appendix A of the design specification. A number no longer 
 | [D118](D118.md) | One compressor cannot run two ways; where its rooms want opposite ways the one furthest outside its band, then from its centre, keeps it — a documented allocation, not a traded price |
 | [D119](D119.md) | A metered outdoor unit learns where its own compressor stops from its own fan-only readings and its own scatter; the band framing of its answer is superseded in part by D120 |
 | [D120](D120.md) | A meter feeds the model, not a rule: seeded distributions answer with posterior odds, the room's own prediction error says when they were wrong, and the correction stays in what is learned |
-| [D121](D121.md) | **Cancelled 28 November 2026.** It narrowed 4.9's inputs to a linear policy that should never have been built; the network of D122 replaces it |
-| [D122](D122.md) | The room's network is the model, and the controller once the user approves it: every published channel in, the room's next state out, corrected by every real response, operating only while the room is occupied and the approval stands |

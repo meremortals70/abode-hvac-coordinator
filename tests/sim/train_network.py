@@ -47,17 +47,8 @@ WIDTHS = (4, 8, 16)
 
 
 def channels(history: hh.RoomHistory) -> list[str]:
-    """Every channel this room and its weather publish, named once."""
-    names = ["room_t", "room_e", "outdoor_t", "outdoor_rh", "wind", "solar",
-             "hour_sin", "hour_cos", "cool", "heat", "dry", "running",
-             "setpoint_minus_room", "own_temperature", "house_load"]
-    if history.solar is None:
-        names.remove("solar")
-    if history.wind is None:
-        names.remove("wind")
-    if history.house_load is None:
-        names.remove("house_load")
-    return names
+    """The same channels the live network reads, in the same order [4.9]."""
+    return list(network.channel_names(len(history.openings), len(history.interior_openings)))
 
 
 def features(history: hh.RoomHistory, when: datetime) -> tuple[list[float], list[float]] | None:
@@ -72,24 +63,37 @@ def features(history: hh.RoomHistory, when: datetime) -> tuple[list[float], list
         return None
     unit = history.units.at(when)
     mode = unit.mode if unit is not None else "off"
-    setpoint = unit.setpoint if unit is not None and unit.setpoint is not None else reading
-    own = unit.own_temperature if unit is not None and unit.own_temperature is not None else reading
+    solar = (history.solar.at(when, 900.0).value if history.solar is not None else 0.0) or 0.0
+    presence = (history.presence.at(when, 900.0).value if history.presence is not None else 1.0)
     e = hci.vapour_pressure(reading, rh)
     hour = when.hour + when.minute / 60.0
     values = {
-        "room_t": reading, "room_e": e, "outdoor_t": outdoor, "outdoor_rh": outdoor_rh,
-        "wind": (history.wind.at(when, 3 * 3600.0).value if history.wind is not None else 0.0) or 0.0,
-        "solar": (history.solar.at(when, 900.0).value if history.solar is not None else 0.0) or 0.0,
+        "room_temperature_c": reading,
+        "room_humidity_rh": rh,
+        "room_vapour_pressure_hpa": e,
+        "room_presence": 1.0 if presence else 0.0,
+        "outdoor_temperature_c": outdoor,
+        "outdoor_humidity_rh": outdoor_rh,
+        "outdoor_wind_ms": (history.wind.at(when, 3 * 3600.0).value
+                            if history.wind is not None else 0.0) or 0.0,
+        "sun_on_glass": 1.0 if solar > 50.0 else 0.0,
+        # the export carries no clear-sky share, no controller rate and no
+        # mass: those are zero here and the live cycle supplies them [4.9]
+        "sun_strength": 0.0,
         "hour_sin": math.sin(2 * math.pi * hour / 24.0),
         "hour_cos": math.cos(2 * math.pi * hour / 24.0),
-        "cool": 1.0 if mode == "cool" else 0.0,
-        "heat": 1.0 if mode == "heat" else 0.0,
-        "dry": 1.0 if mode == "dry" else 0.0,
-        "running": 1.0 if mode in ("cool", "heat", "dry") else 0.0,
-        "setpoint_minus_room": setpoint - reading,
-        "own_temperature": own,
-        "house_load": (history.house_load.at(when, 900.0).value if history.house_load is not None else 0.0) or 0.0,
+        "unit_running": 1.0 if mode in ("cool", "heat", "dry") else 0.0,
+        "unit_cool": 1.0 if mode == "cool" else 0.0,
+        "unit_dry": 1.0 if mode == "dry" else 0.0,
+        "unit_heat": 1.0 if mode == "heat" else 0.0,
+        "unit_fan": 1.0 if mode == "fan_only" else 0.0,
+        "unit_rate_c_per_h": 0.0,
+        "mass_c": 0.0,
     }
+    for i, series in enumerate(history.openings):
+        values[f"room_opening_{i}"] = 1.0 if series.at(when, 900.0).value else 0.0
+    for i, series in enumerate(history.interior_openings):
+        values[f"room_interior_opening_{i}"] = 1.0 if series.at(when, 900.0).value else 0.0
     names = channels(history)
     return [values[name] for name in names], [later, hci.vapour_pressure(later, later_rh)]
 
@@ -178,7 +182,7 @@ def main(argv: list[str]) -> int:
         net = network.Network.of(len(names), width, 2)
         net.train(train, epochs=200)
         held_t, held_e = mean_error(hold, net.predict)
-        flat_t, flat_e = mean_error(hold, lambda x: [x[0], x[1]])
+        flat_t, flat_e = mean_error(hold, lambda x: [x[0], x[2]])
         print(f"{name}: {len(train)} train, {len(hold)} hold transitions, {len(names)} channels")
         print("  width chosen by validation: " + ", ".join(f"{w}:{scores[w]:.3f}" for w in WIDTHS)
               + f" -> {width}")

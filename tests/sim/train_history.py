@@ -7,7 +7,7 @@ the unit's own learned draw, and the seed in `train_network.py` does the rest.
 
 There is no policy in this design, so there is no policy trainer here: a
 network learns the room's response, and the plan's own optimiser chooses
-what the unit does (4.9) [D122].
+what the unit does (4.9).
 """
 
 from __future__ import annotations
@@ -58,6 +58,11 @@ def room_entities(payload: Mapping[str, Any], room: Mapping[str, Any]) -> dict[s
     for role, key in (("house_load", "house_load"), ("solar", "solar_power"), ("wind", "outdoor_wind")):
         if house.get(key):
             entities[role] = house[key]
+    if settings.get("presence_sensor"):
+        entities["presence"] = settings["presence_sensor"]
+    for role, key in (("opening", "openings"), ("interior_opening", "interior_openings")):
+        for i, entity in enumerate(settings.get(key) or []):
+            entities[f"{role}_{i}"] = entity
     missing = [role for role, entity in entities.items() if not entity]
     if missing:
         raise ValueError(f"{settings.get('name')}: no entity for {', '.join(missing)}")

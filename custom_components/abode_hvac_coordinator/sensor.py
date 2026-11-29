@@ -137,7 +137,7 @@ ROOM_SENSORS: tuple[RoomSensorDescription, ...] = (
         suggested_display_precision=0,
         value=lambda v: _round(v.network_share * 100.0 if v.network_share is not None else None, 1),
         # what it would keep, what the plan kept, and the last correction:
-        # the user decides from this, and nothing else promotes it [D122]
+        # the user decides from this, and nothing else promotes it [4.9]
         attributes=lambda v: {
             "approved": v.network_approved, "operating": v.network_operating,
             "plan": _round(v.network_plan_share * 100.0 if v.network_plan_share is not None else None, 1),

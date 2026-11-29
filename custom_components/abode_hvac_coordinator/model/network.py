@@ -1,4 +1,4 @@
-"""The room's network: the model that learns what the room does next (4.9) [D122].
+"""The room's network: the model that learns what the room does next (4.9).
 
 It takes the room as it is, everything acting on it and what the unit is doing,
 and gives the room as it will be five minutes later. There is no separate
@@ -22,26 +22,46 @@ from typing import Any, cast
 
 from ..models import StepKind
 
-# every channel the room and the weather publish, named once. None is chosen
-# by hand and none is optional: a room that has no wind sensor gives 0.0 and
-# the network learns what that means for that room [D122]
-CHANNEL_NAMES: tuple[str, ...] = (
-    "room_temperature_c",
-    "room_humidity_rh",
-    "room_vapour_pressure_hpa",
-    "outdoor_temperature_c",
-    "outdoor_humidity_rh",
-    "outdoor_wind_ms",
-    "sun_on_glass",       # 0 or 1: the sun is on this room's glass
-    "sun_strength",       # 0..1: the clear-sky share reaching it
-    "hour_sin",
-    "hour_cos",
-    "unit_running",       # 1 while the compressor runs (cool, dry or heat)
-    "unit_dry",
-    "unit_heating",
-    "unit_rate_c_per_h",  # what the unit is being asked for, signed
-    "mass_c",             # the building mass as the model carries it
-)
+
+# every channel the room and the weather publish, named once. Nothing is
+# chosen by hand and nothing is optional: a room that has no wind sensor gives
+# 0.0 and the network learns what that means for that room [4.9]
+def channel_names(openings: int = 0, interior_openings: int = 0) -> tuple[str, ...]:
+    """Every channel, in order, for a room with these many openings.
+
+    One channel per configured door or window, so the input is the opening
+    itself rather than a hand-picked aggregate, and the shape is the room's
+    own."""
+    names: list[str] = [
+        "room_temperature_c",
+        "room_humidity_rh",
+        "room_vapour_pressure_hpa",
+        "room_presence",      # 1 while someone is in the room [D068]
+    ]
+    names += [f"room_opening_{i}" for i in range(openings)]
+    names += [f"room_interior_opening_{i}" for i in range(interior_openings)]
+    names += [
+        "outdoor_temperature_c",
+        "outdoor_humidity_rh",
+        "outdoor_wind_ms",
+        "sun_on_glass",       # 0 or 1: the sun is on this room's glass
+        "sun_strength",       # 0..1: the clear-sky share reaching it
+        "hour_sin",
+        "hour_cos",
+        # what the unit is doing, as the head reports it, and how hard: the
+        # compressor's state, not the plan's proposal [D110][4.9]
+        "unit_running",
+        "unit_cool",
+        "unit_dry",
+        "unit_heat",
+        "unit_fan",
+        "unit_rate_c_per_h",  # the rate the controller asks, signed
+        "mass_c",             # the building mass as the model carries it
+    ]
+    return tuple(names)
+
+
+CHANNEL_NAMES: tuple[str, ...] = channel_names()
 OUTPUT_NAMES: tuple[str, ...] = ("room_temperature_c", "room_vapour_pressure_hpa")
 
 
@@ -50,27 +70,45 @@ def channels(
     room_t: float,
     room_rh: float,
     room_e: float,
+    presence: float,
     outdoor_t: float,
     outdoor_rh: float,
     outdoor_wind_ms: float,
     sun_on_glass: float,
     sun_strength: float,
     hour: float,
-    kind: StepKind | str,
     rate: float,
     mass: float,
+    running: float = 0.0,
+    cool: float = 0.0,
+    dry: float = 0.0,
+    heat: float = 0.0,
+    fan: float = 0.0,
+    kind: StepKind | str | None = None,
+    openings: Sequence[float] = (),
+    interior_openings: Sequence[float] = (),
 ) -> list[float]:
-    """One moment as the network reads it, in CHANNEL_NAMES order.
+    """One moment as the network reads it, in `channel_names` order.
 
-    hour is decimal hours (0..24) and becomes its sine and cosine; kind is the
-    step the unit is asked for, and the three flags say which way it runs."""
-    kind = StepKind(str(kind))
-    running = 1.0 if kind in (StepKind.COOL, StepKind.DRY, StepKind.HEAT) else 0.0
+    hour is decimal hours (0..24) and becomes its sine and cosine. The live
+    cycle passes the unit flags the head reports, not what the plan asked for.
+    The plan's own forward run passes `kind`, the action it is pricing, because
+    there the question is what the room would do if that action were taken."""
+    if kind is not None:
+        asked = StepKind(str(kind))
+        running = 1.0 if asked in (StepKind.COOL, StepKind.DRY, StepKind.HEAT) else 0.0
+        cool = 1.0 if asked is StepKind.COOL else 0.0
+        dry = 1.0 if asked is StepKind.DRY else 0.0
+        heat = 1.0 if asked is StepKind.HEAT else 0.0
+        fan = 0.0
     angle = 2.0 * math.pi * hour / 24.0
     return [
         room_t,
         room_rh,
         room_e,
+        presence,
+        *(1.0 if o else 0.0 for o in openings),
+        *(1.0 if o else 0.0 for o in interior_openings),
         outdoor_t,
         outdoor_rh,
         outdoor_wind_ms,
@@ -79,8 +117,10 @@ def channels(
         math.sin(angle),
         math.cos(angle),
         running,
-        1.0 if kind is StepKind.DRY else 0.0,
-        1.0 if kind is StepKind.HEAT else 0.0,
+        cool,
+        dry,
+        heat,
+        fan,
         rate,
         mass,
     ]
@@ -304,7 +344,7 @@ def fit(
     one with the lowest error on the last fifth of the room's own transitions,
     held back for that choice alone; the winner is then trained on all of them.
     A room with too few transitions has no seed: it starts from the shape and
-    learns from its responses instead [D122][D031].
+    learns from its responses instead [4.9][D031].
     """
     data = list(samples)
     if len(data) < 20:

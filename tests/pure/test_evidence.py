@@ -253,7 +253,7 @@ class Scorecard(unittest.TestCase):
 
     def test_the_networks_measure_starts_when_it_operates(self) -> None:
         """The half hour the plan needs to bring a room down is not the
-        network's: its measure starts when it starts operating [D122]."""
+        network's: its measure starts when it starts operating [4.9]."""
         s = ev.RoomScorecard()
         self.spell(s)  # the plan's first half hour, not scored on the plan
         self.assertIsNone(s.in_band_share)

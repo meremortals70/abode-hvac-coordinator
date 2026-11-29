@@ -699,6 +699,29 @@ async def test_a_room_on_two_units_is_drawn_on_both(
     assert at(rate) == pytest.approx(first + second)  # the sum, not one unit
 
 
+async def test_the_network_reads_the_units_reported_state_not_the_plans_proposal(
+    hass: HomeAssistant, climate_calls: dict[str, list[ServiceCall]], freezer: FrozenDateTimeFactory
+) -> None:
+    """A room above its band is planned to cool; the head reports fan-only.
+    The network must learn the fan the room actually saw, not the cool the
+    plan asked for, or every refused command teaches it a fiction [4.9]."""
+    from custom_components.abode_hvac_coordinator.model.network import CHANNEL_NAMES
+
+    set_house_states(hass, mode="fan_only")
+    hass.states.async_set("sensor.office_t", "29.0",
+                          {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry = await setup_entry(hass)
+    run = entry.runtime_data.coordinator.rooms[ROOM_ID]
+    await _tick(hass, freezer, timedelta(minutes=5, seconds=30))  # a plan in force
+    assert run.control.plan is not None and run.control.plan.first.kind.value == "cool"
+    assert run.network_step is not None
+    x = run.network_step[0]
+    self_index = CHANNEL_NAMES.index
+    assert x[self_index("unit_fan")] == 1.0
+    assert x[self_index("unit_cool")] == 0.0
+    assert x[self_index("unit_running")] == 0.0
+
+
 async def test_rooms_on_one_outdoor_unit_are_each_charged_their_own_share(
     hass: HomeAssistant, climate_calls: dict[str, list[ServiceCall]], freezer: FrozenDateTimeFactory
 ) -> None:

@@ -16,16 +16,18 @@ own: its network, its report, its approval.
 - **It is a model, not a policy.** There is no separate decision-maker: the
   network maps the room and everything acting on it to the room's next state.
 - **Inputs:** every channel the room and the weather publish — room temperature
-  and humidity, outdoor temperature, humidity and wind, solar, the time of day,
-  what the unit is doing and how hard, and the mass as the model carries it.
-  None is chosen by hand.
+  and humidity, presence, each configured door or window, outdoor temperature,
+  humidity and wind, solar, the time of day, what the unit is reported to be
+  doing and how hard, and the mass as the model carries it. None is chosen by
+  hand and none is optional.
 - **Output:** the room's next state — temperature and vapour pressure.
 - **Feedback:** every real response of the room corrects it. One response moves
   it a bounded step; a reading no room could produce moves it very little.
 - **Its memory:** weights, biases, the shape and the normalisation are stored
   with the room and restored on restart, so it resumes as the same model.
-- **Its start:** seeded from the room's own recorded behaviour, so it begins
-  describing that room rather than at random.
+- **Its start:** the room's own first live transitions seed it, so it begins
+  describing that room rather than at random. Nothing is seeded from recorder
+  history.
 
 ## 3. Learning, standing and control
 
@@ -65,7 +67,7 @@ Three states, per room:
 | 5 | **Run the network in the live cycle: watch, propose nothing, correct from each response** | It has no path into a cycle at all | not built |
 | 6 | **Operate after approval, 24/7, with an occupied/unoccupied split** | The end state: comfort when occupied, standby but watching when not | not built |
 | 7 | **Surface the report and the approval** — a per-room sensor for the rolling seven-day in-band share, and a way for the user to approve and withdraw | The user decides from the report; nothing else may | not built |
-| 8 | **Rewrite 4.9 and retire D121** | 4.9 describes an RL policy with a handover on evidence; D121 records the policy's input set. Neither is the design | docs wrong |
+| 8 | **Rewrite 4.9 and delete the rogue decision records** | 4.9 described an RL policy with a handover on evidence; the records for it are deleted. Neither is the design | built |
 | 9 | **Update the scorecard tests** to the plan's thirty-minute exclusion | They assume the old counting | failing |
 
 ## 6. What exists and can be kept
@@ -75,8 +77,6 @@ Three states, per room:
 - `tests/pure/test_network.py` — learning, feedback, anomaly bound, restart.
 - The room's stored `network` and `network_report` — memory and the approval
   flag, default false, tamper-proof against a non-boolean value.
-- `tests/sim/train_network.py` — seeding from the room's own history, all
-  channels, width by validation; it also measures against "unchanged".
 
 ## 7. Open choices for the user
 

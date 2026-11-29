@@ -143,7 +143,7 @@ class RoomConfig:
     allow_blind_control: bool = DEFAULT_ALLOW_BLIND_CONTROL
     # the user has let this room's network operate: off, it watches and
     # learns and the plan and PID drive; on, while someone is in the room,
-    # it chooses what the unit does [D122]
+    # it chooses what the unit does [4.9]
     network_approved: bool = False
     window_facing: str | None = None
     overhang_projection_m: float | None = None
@@ -500,7 +500,7 @@ class Controller(StrEnum):
     """Which controller is in charge (4.9)."""
 
     PLAN_PID = "plan_pid"
-    # the room's network, where the user has approved it [D122]
+    # the room's network, where the user has approved it [4.9]
     NETWORK = "network"
 
 

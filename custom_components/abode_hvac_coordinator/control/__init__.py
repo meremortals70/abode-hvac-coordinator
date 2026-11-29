@@ -26,7 +26,7 @@ class RoomControl:
     gains: Gains | None = None
     last_kind: StepKind | None = None  # the kind the PID last held
     # the room's network chooses the action where the user has approved it
-    # and the room is occupied; the coordinator sets this each cycle [D122]
+    # and the room is occupied; the coordinator sets this each cycle [4.9]
     network_in_charge: bool = False
 
     @property
@@ -35,7 +35,7 @@ class RoomControl:
         and the room is occupied, otherwise the plan and PID.
 
         Nothing promotes itself and there is no evidence handover: the approval
-        is the user's, in the room's settings, and it can be withdrawn [D122]."""
+        is the user's, in the room's settings, and it can be withdrawn [4.9]."""
         return Controller.NETWORK if self.network_in_charge else Controller.PLAN_PID
 
     def replan(self, inputs: PlanInputs, gains: Gains) -> Plan:

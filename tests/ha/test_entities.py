@@ -259,7 +259,7 @@ async def test_the_network_report_is_a_share_and_starts_when_it_operates(
 ) -> None:
     """The sensor multiplies a share by 100, so the view returns fractions;
     the stored plan figures are DayScore percentages. While operating the
-    network's share is its own real days, with no half hour taken off [D122]."""
+    network's share is its own real days, with no half hour taken off [4.9]."""
     set_house_states(hass)
     entry = await setup_entry(hass)
     coordinator = entry.runtime_data.coordinator

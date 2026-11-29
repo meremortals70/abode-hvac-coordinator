@@ -415,7 +415,7 @@ def replay(
                 # the replay sees one room's history only, so it falls back to
                 # this room's heads when it settles a fan level; a room seeded
                 # while sharing a unit may learn the level from a reading taken
-                # while the neighbour ran [D119][D120][D121]
+                # while the neighbour ran [D119][D120]
             )
             local = t.astimezone(tz)
             # the replay does not load the presence sensor, so it cannot say

@@ -257,7 +257,7 @@ The same test is applied to six-hour forecasts over 14 days. Trust is published;
 | Delivery (4.6) | The setpoint that delivers a rate, from the unit's curve |
 | Precool (Section 3) | The plan to the band, which starts when the model says it must |
 | The power budget and demand forecast (4.7) | The energy each plan uses, from the learned draw |
-| The network (4.9) | The room's own recorded responses, and the plan's optimiser on its forecasts; trust says how well the model forecasts, and promotes nothing [D122] |
+| The network (4.9) | The room's own recorded responses, and the plan's optimiser on its forecasts; trust says how well the model forecasts, and promotes nothing [4.9] |
 
 ### 4.4 Deciding what to do: one calculation on the model
 
@@ -474,15 +474,19 @@ The source that answered is recorded every cycle [D006].
 The plan of 4.4 with the PID of 4.5 is in charge from the first minute. Beside it
 runs the room's network: a model of that room which reads everything acting on it
 and gives the room's next state. It drives nothing until the user approves it
-[D122].
+[4.9].
 
-**What it is** [D122]. One network per room, over every channel the room and the
-weather publish: the room's temperature, humidity and vapour pressure; the
-outdoor temperature, humidity and wind; the sun on the glass and its strength;
-the time of day; what the unit is doing and how hard; and the mass the model
-carries. Its answer is the room's next temperature and vapour pressure. There is
-no separate decision-maker: when it operates, the plan's own optimiser runs on
-its forecasts, and delivery, limits and the guard are unchanged.
+**What it is** [4.9]. One network per room, over every channel the room and the
+weather publish: the room's temperature, humidity and vapour pressure; its
+presence; each configured door or window, one channel each; the outdoor
+temperature, humidity and wind; the sun on the glass and its strength; the time
+of day; what the unit is reported to be doing — fan, cool, dry or heat, and the
+compressor running — and how hard; and the mass the model carries. Its answer is
+the room's next temperature and vapour pressure. There is no separate
+decision-maker: when it operates, the plan's own optimiser runs on its
+forecasts, and delivery, limits and the guard are unchanged. A command the
+limits refuse is not an action the room saw: the unit channels are the head's
+report, not the plan's proposal.
 
 **How it learns** [D028][D029][D104]. Every real response corrects it by a
 bounded step; the weights, the normalisation and the shape are kept with the
@@ -490,7 +494,7 @@ room; the room's own first transitions seed it; and no figure is shared between
 rooms. It never explores in the live room: it predicts, and the room's response
 is what corrects it.
 
-**Three states, per room** [D122].
+**Three states, per room** [4.9].
 
 | State | What it does | Who drives |
 | --- | --- | --- |
@@ -502,14 +506,14 @@ Comfort is the target while the room is occupied; while it is empty the network
 stands by. Occupied is the room's own presence sensor alone, and a room with no
 presence sensor counts as occupied, as it does for its band [D068].
 
-**Approval is the user's alone** [D122]. It is a setting on the room, off unless
+**Approval is the user's alone** [4.9]. It is a setting on the room, off unless
 the user turns it on, and turned off again to withdraw it. Nothing in the
 component decides that the network is ready: there is no threshold, no count of
 wins and no self-promotion. There is no automatic hand-back: the network stops
 operating when the room is empty or when the user withdraws approval, and the
 plan and PID take the room back at once.
 
-**The report** [D122]. The network's progress is reported as the share of time in
+**The report** [4.9]. The network's progress is reported as the share of time in
 band over a rolling seven days, one sensor per room. While it is learning that
 share is a simulated day: the plan's own optimiser choosing on the network's
 forecasts, scored at the five-minute points it predicts. While it is operating it
@@ -518,7 +522,7 @@ thirty minutes of an autonomy spell are excluded from the plan's measure only,
 because they are the room coming down from whatever it was left at; the network's
 measure starts when it starts operating.
 
-**How it is judged** [D122]. Both controllers are judged on the same day and the
+**How it is judged** [4.9]. Both controllers are judged on the same day and the
 same weather, by minutes outside the band while occupied, and by J of 4.4. The
 only thing that changes when the network operates is who chooses the action.
 
@@ -609,7 +613,7 @@ Ten modules each own one part, and every cycle passes through them in order [Pro
 | I4 Comfort is how the room feels; the band is leeway, no hunting | 3 Comfort, 5 Control | P1, L1, L2; starts a day in 11.4 |
 | I5 Least cost | 4 Economics, 5 Control | P2, P3 |
 | I6 Every decision says why | 9 Evidence, the entities of Section 7 | Unit tests on the trace |
-| I7 The plan and PID run the room; the network takes over only when the user approves it | 5 Control, 2 Model | P5; 4.9; [D122] |
+| I7 The plan and PID run the room; the network takes over only when the user approves it | 5 Control, 2 Model | P5; 4.9; [4.9] |
 | I8 Precool is set by the user, with a button or an action | 3 Comfort, the Precool button and actions of Section 7 | Unit tests on the mode |
 | I9 One or more .py files per module | The file layout above | The file list itself |
 | I10 One house allowance; one draw per outdoor unit | 4 Economics, 7 Limits | L3 |
@@ -1220,7 +1224,7 @@ Control decides what the room's unit does. The plan chooses the action from the 
 
 - **The plan** (4.4): every 5 minutes, the cheapest six hours that keep the room near the centre of its band, within everything the user and the equipment allow [I4][Prop].
 - **The PID** (4.5): every cycle, holds the room on the plan's path, with gains calculated from the model [I2][R7].
-- **The network** (4.9): it runs beside the plan, predicting and being corrected, and drives nothing until the user approves it. Control passes on that approval and returns when the room is empty or the approval is withdrawn; nothing self-promotes and there is no evidence handover [I7][D122].
+- **The network** (4.9): it runs beside the plan, predicting and being corrected, and drives nothing until the user approves it. Control passes on that approval and returns when the room is empty or the approval is withdrawn; nothing self-promotes and there is no evidence handover [I7][4.9].
 
 **How it enables the intent:**
 
@@ -1336,7 +1340,7 @@ GIVE BACK: u, e, the P, I and D terms, the gains
 #### model/network.py
 
 ```text
-FILE model/network.py — the room's model, and its controller once approved   [D122]
+FILE model/network.py — the room's model, and its controller once approved   [4.9]
 
 ONE NETWORK PER ROOM. It gives the room's next state, not an action: the plan's
 own optimiser chooses within it.
@@ -1785,7 +1789,7 @@ FILE memory.py — what survives
 
 WHERE: Home Assistant storage, one file with a version number:      [Prop]
        .storage/abode_hvac_coordinator
-       the room's network, its normalisation and its report, in the room's record [D122]
+       the room's network, its normalisation and its report, in the room's record [4.9]
        no records of readings are kept: the filter's state is what
        was learned from them                                         [Prop]
 

@@ -107,6 +107,30 @@ def read_series_many(path: str | Path, entities: Iterable[str]) -> dict[str, Ser
     return {e: _series(e, points) for e, points in by.items() if points}
 
 
+def read_flags(path: str | Path, entities: Iterable[str]) -> dict[str, Series]:
+    """On/off entities from an export, as 1.0 and 0.0.
+
+    The binary sensors a room publishes — presence, doors and windows — are
+    read here, because `read_series` keeps only numbers and would drop every
+    row of them [4.9]."""
+    wanted = set(entities)
+    by: dict[str, list[tuple[datetime, float]]] = {e: [] for e in wanted}
+    with open(path, encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            entity = row.get("entity_id")
+            if entity not in wanted:
+                continue
+            state = (row.get("state") or "").strip().lower()
+            if state not in ("on", "off"):
+                continue
+            try:
+                moment = datetime.strptime(row["local_time"], "%Y-%m-%d %H:%M:%S")
+            except (KeyError, TypeError, ValueError):
+                continue
+            by[entity].append((moment, 1.0 if state == "on" else 0.0))
+    return {e: _series(e, points) for e, points in by.items() if points}
+
+
 @dataclass(frozen=True, slots=True)
 class Band:
     """The band in force at a moment, as the room published it."""
@@ -238,6 +262,9 @@ class RoomHistory:
     house_load: Series | None = None
     solar: Series | None = None
     wind: Series | None = None
+    presence: Series | None = None
+    openings: tuple[Series, ...] = ()
+    interior_openings: tuple[Series, ...] = ()
     units: Units = Units(())
 
     def window(self) -> tuple[datetime, datetime]:
@@ -315,6 +342,20 @@ def read_room(paths: str | Path | Sequence[str | Path], *, room_id: str, climate
 
     optional = {role: merged[entities[role]] for role in ("house_load", "solar", "wind")
                 if role in entities and entities[role] in merged}
+    # on/off channels: presence and each configured opening, kept per channel
+    # so the network reads the opening itself, not an aggregate [4.9]
+    flag_roles = [r for r in entities if r == "presence" or r.startswith(("opening_", "interior_opening_"))]
+    merged_flags: dict[str, Series] = {}
+    for role in flag_roles:
+        parts_for = [read_flags(f, [entities[role]]) for f in files]
+        present = [p[entities[role]] for p in parts_for if entities[role] in p]
+        if present:
+            merged_flags[role] = _merge(*present)
+
+    def openings(prefix: str) -> tuple[Series, ...]:
+        roles = sorted((r for r in merged_flags if r.startswith(prefix)),
+                       key=lambda r: int(r.rsplit("_", 1)[1]))
+        return tuple(merged_flags[r] for r in roles)
     # the export is in the house's units: watts for the meters, knots for the
     # wind. Observe works in kW and m/s, so convert here, once [D028]
     if "house_load" in optional:
@@ -333,6 +374,9 @@ def read_room(paths: str | Path | Sequence[str | Path], *, room_id: str, climate
         outdoor_temperature=get("outdoor_temperature"),
         outdoor_humidity=get("outdoor_humidity"),
         units=units,
+        presence=merged_flags.get("presence"),
+        openings=openings("opening_"),
+        interior_openings=openings("interior_opening_"),
         **optional,
     )
 
@@ -357,6 +401,9 @@ def restrict(history: RoomHistory, start: datetime, end: datetime) -> RoomHistor
         house_load=within(history.house_load),
         solar=within(history.solar),
         wind=within(history.wind),
+        presence=within(history.presence),
+        openings=tuple(s for s in (within(o) for o in history.openings) if s is not None),
+        interior_openings=tuple(s for s in (within(o) for o in history.interior_openings) if s is not None),
         units=_units([(m, u) for m, u in history.units.points if start <= m <= end]),
     )
 

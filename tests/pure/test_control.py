@@ -938,7 +938,7 @@ class PidTests(unittest.TestCase):
 class NetworkIsTheModel(unittest.TestCase):
     class Fixed:
         """A network that always says the same room: if the plan steps it, the
-        plan's every point is that room [D122]."""
+        plan's every point is that room [4.9]."""
 
         def predict_state(self, values: Any) -> tuple[float, float]:
             return 25.0, 11.0

@@ -275,7 +275,7 @@ class RoomScorecard:
             if abs(index - (lo + hi) / 2.0) <= NEAR_CENTRE + _EPS:
                 self._near_s += dt_s
         # the network's own measure starts when it starts operating: the half
-        # hour the plan needs to bring a room down is the plan's alone [D122]
+        # hour the plan needs to bring a room down is the plan's alone [4.9]
         if network_operating and occupied and index is not None and band is not None:
             lo, hi = band
             self._net_occupied_s += dt_s
@@ -303,7 +303,7 @@ class RoomScorecard:
                 # again [Prop]
                 "spell_s": self._spell_s, "automatic": self._automatic,
                 # the network's measure has no spell clock: it stops when the
-                # network stops operating, not when a spell ends [D122]
+                # network stops operating, not when a spell ends [4.9]
                 "network_occupied_s": self._net_occupied_s,
                 "network_in_band_s": self._net_in_band_s}
 
@@ -332,7 +332,7 @@ class RoomScorecard:
         automatic = data.get("automatic")
         self._automatic = automatic if isinstance(automatic, bool) else False
         # stored after the network's measure existed: absent means it never
-        # operated that day, impossible figures are dropped [D122]
+        # operated that day, impossible figures are dropped [4.9]
         net = [data.get("network_occupied_s", 0.0), data.get("network_in_band_s", 0.0)]
         if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0.0
                for v in net) and net[1] <= net[0]:
@@ -351,7 +351,7 @@ class RoomScorecard:
 
     @property
     def network_in_band_share(self) -> float | None:
-        """The share of the network's own operating time in band [D122].
+        """The share of the network's own operating time in band [4.9].
 
         Unlike the plan's share, nothing is excluded: the network's measure
         starts when it starts operating, so there is no settling period to

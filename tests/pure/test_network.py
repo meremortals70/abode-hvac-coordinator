@@ -11,12 +11,14 @@ net = load("model.network")
 models = load("models")
 
 
-def values(**kw: float) -> list[float]:
+def values(**kw: object) -> list[float]:
     """One moment, through the one channel builder there is."""
     base: dict[str, object] = {
-        "room_t": 24.0, "room_rh": 55.0, "room_e": 12.0, "outdoor_t": 30.0, "outdoor_rh": 45.0,
-        "outdoor_wind_ms": 2.0, "sun_on_glass": 1.0, "sun_strength": 0.8, "hour": 14.0,
-        "kind": str(models.StepKind.COOL), "rate": 2.0, "mass": 23.0,
+        "room_t": 24.0, "room_rh": 55.0, "room_e": 12.0, "presence": 1.0,
+        "outdoor_t": 30.0, "outdoor_rh": 45.0, "outdoor_wind_ms": 2.0,
+        "sun_on_glass": 1.0, "sun_strength": 0.8, "hour": 14.0,
+        "running": 1.0, "cool": 1.0, "dry": 0.0, "heat": 0.0, "fan": 0.0,
+        "rate": 2.0, "mass": 23.0,
     }
     base.update(kw)
     return net.channels(**base)
@@ -30,30 +32,42 @@ class Channels(unittest.TestCase):
     def test_one_value_per_name_in_order(self) -> None:
         x = values()
         self.assertEqual(len(x), len(net.CHANNEL_NAMES))
-        self.assertEqual((x[0], x[2], x[13], x[14]), (24.0, 12.0, 2.0, 23.0))
-        self.assertEqual((x[10], x[11], x[12]), (1.0, 0.0, 0.0))  # cool, not dry, not heating
+        self.assertEqual((x[0], x[2], x[16], x[17]), (24.0, 12.0, 2.0, 23.0))
+        self.assertEqual(tuple(x[11:16]), (1.0, 1.0, 0.0, 0.0, 0.0))  # cool, not dry/heat/fan
 
     def test_every_channel_the_design_names_is_there(self) -> None:
-        # room temperature and humidity, outdoor temperature, humidity and
-        # wind, solar, the time of day, what the unit does and how hard, the
-        # mass: nothing chosen by hand, nothing optional [D122]
+        # every channel the room and the weather publish: presence, each
+        # opening, the weather, solar, the time of day, what the unit is
+        # doing and how hard, the mass. Nothing chosen by hand [4.9]
         for name in ("room_temperature_c", "room_humidity_rh", "room_vapour_pressure_hpa",
-                     "outdoor_temperature_c", "outdoor_humidity_rh", "outdoor_wind_ms",
-                     "sun_on_glass", "sun_strength", "hour_sin", "hour_cos",
-                     "unit_running", "unit_dry", "unit_heating", "unit_rate_c_per_h", "mass_c"):
+                     "room_presence", "outdoor_temperature_c", "outdoor_humidity_rh",
+                     "outdoor_wind_ms", "sun_on_glass", "sun_strength", "hour_sin", "hour_cos",
+                     "unit_running", "unit_cool", "unit_dry", "unit_heat", "unit_fan",
+                     "unit_rate_c_per_h", "mass_c"):
             self.assertIn(name, net.CHANNEL_NAMES)
+
+    def test_every_opening_is_its_own_channel(self) -> None:
+        names = net.channel_names(2, 1)
+        x = net.channels(room_t=24.0, room_rh=55.0, room_e=12.0, presence=0.0,
+                         openings=(1.0, 0.0), interior_openings=(1.0,),
+                         outdoor_t=30.0, outdoor_rh=45.0, outdoor_wind_ms=2.0,
+                         sun_on_glass=1.0, sun_strength=0.8, hour=14.0,
+                         running=0.0, cool=0.0, dry=0.0, heat=0.0, fan=0.0, rate=0.0, mass=23.0)
+        self.assertEqual(len(x), len(names))
+        self.assertEqual(names[4:7], ("room_opening_0", "room_opening_1", "room_interior_opening_0"))
+        self.assertEqual(x[4:7], [1.0, 0.0, 1.0])
 
     def test_the_time_of_day_is_a_sine_and_a_cosine(self) -> None:
         midnight = values(hour=0.0)
-        self.assertAlmostEqual(midnight[8], 0.0, places=12)
-        self.assertAlmostEqual(midnight[9], 1.0, places=12)
+        self.assertAlmostEqual(midnight[9], 0.0, places=12)
+        self.assertAlmostEqual(midnight[10], 1.0, places=12)
         evening = values(hour=18.0)
-        self.assertAlmostEqual(evening[8], -1.0, places=12)
-        self.assertAlmostEqual(evening[9], 0.0, places=12)
+        self.assertAlmostEqual(evening[9], -1.0, places=12)
+        self.assertAlmostEqual(evening[10], 0.0, places=12)
 
     def test_rest_is_not_running(self) -> None:
-        x = values(kind=models.StepKind.REST, rate=0.0)
-        self.assertEqual((x[10], x[11], x[12], x[13]), (0.0, 0.0, 0.0, 0.0))
+        x = values(running=0.0, cool=0.0, dry=0.0, heat=0.0, fan=0.0, rate=0.0)
+        self.assertEqual(tuple(x[11:17]), (0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
 
 
 class Learns(unittest.TestCase):

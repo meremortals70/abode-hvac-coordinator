@@ -6,7 +6,7 @@ changed for someone running the integration, and name the decision record
 
 Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
 
-## 0.10.18 - unreleased
+## 0.10.18 - 2026-11-29
 
 ### Fixed
 
@@ -16,7 +16,7 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
   and the plan's share beside it mixed a stored percentage with a ratio that
   the sensor then multiplied by 100. The network now keeps its own measure from
   the moment it starts operating, with no half hour excluded, and the report
-  returns fractions throughout [D122].
+  returns fractions throughout [4.9].
 
 - **A unit with its own meter is never judged by the house total.** When the
   meter could not decide, the compressor state fell through to the house load,
@@ -42,24 +42,30 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
 ### Removed
 
 - The learned policy, its per-room files and its offline trainers: the network is
-  the model, and there is no policy in this design [D122].
+  the model, and there is no policy in this design [4.9].
 
 ### Added
 
 - **A per-room network report, `sensor.<room>_network`:** the share of time in
   band over the rolling seven days. While the network is learning it is a
   simulated day on its forecasts; once it operates it is the real day, with the
-  plan's own share beside it. [D122]
+  plan's own share beside it. [4.9]
 
 ### Changed
 
-- **The room's network is the learned controller [D122].** The policy layer and
+- **The network reads every channel the room publishes [4.9].** Presence and
+  each configured door or window are inputs, one channel each, and the unit
+  channels are the head's reported state — fan, cool, dry or heat, and the
+  compressor running — not the plan's proposal. A command the limits refuse no
+  longer teaches the network an action the room never saw. A stored network
+  whose shape no longer matches the room's channels is refused and seeded again.
+ The policy layer and
   its trainers are gone: no `LinearPolicy`, no `RatePolicy`, no per-room policy
   files, no `other_proposal`. The network reads every channel the room and the
   weather publish, gives the room's next temperature and vapour pressure, is
   corrected by every real response, and drives nothing until the user approves
   it in the room's settings. Approval can be withdrawn, and the network stands by
-  when the room is empty [D121 cancelled].
+  when the room is empty [4.9].
 
 - **`manifest.json` no longer declares a Home Assistant minimum.** hassfest
   rejects `2026.10.4` as a value for the `homeassistant` key, and a rejected

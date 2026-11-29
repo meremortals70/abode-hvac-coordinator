@@ -114,7 +114,7 @@ from .memory import (
 from .model import RoomModel
 from .model.forecast import ForecastInput, drift_now
 from .model.humidity import HumidityFilter, moisture_figures
-from .model.network import channels, fit
+from .model.network import channel_names, channels, fit
 from .model.physics import Figures, figures
 from .model.unit import (
     DrawLearner,
@@ -231,7 +231,7 @@ class RoomView:
     curves: Mapping[str, list[float]] = field(default_factory=dict)
     efforts: list[float] = field(default_factory=list)
     # the network's report: the rolling seven days, who approved it, and what
-    # it is doing [D122]
+    # it is doing [4.9]
     network_share: float | None = None
     network_plan_share: float | None = None
     network_approved: bool = False
@@ -310,7 +310,7 @@ class RoomRun:
     wanted_c: float | None = None
     conditions: list[Conditions] | None = None
     # the network's last prediction, and the channels it was made from, so
-    # the next real reading can correct it [D122]
+    # the next real reading can correct it [4.9]
     network_step: tuple[list[float], tuple[float, float] | None] | None = None
     # its first transitions, before it has enough to be fitted
     network_seed: list[tuple[list[float], list[float]]] = field(default_factory=list)
@@ -1357,7 +1357,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         run.economics = econ
         _note_ceiling(run, econ.ceiling)
         # the user's approval, and whether anyone is in the room: only then
-        # does the network drive [D122]
+        # does the network drive [4.9]
         run.control.network_in_charge = self._network_operating(run, comfort)
         heat = run.model.heat
         fig = figures(heat.z) if heat is not None else None
@@ -1487,17 +1487,19 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                  else (1.0 if comfort.occupied else 0.0))
                 for c in conds
             ),
+            openings=tuple(1.0 if f.value is True else 0.0 for f in snap.openings),
+            interior_openings=tuple(1.0 if f.value is True else 0.0 for f in snap.interior_openings),
         )
 
 
     def _network_operating(self, run: RoomRun, comfort: ComfortResult) -> bool:
-        """Whether the room's network is driving this cycle [D122].
+        """Whether the room's network is driving this cycle [4.9].
 
         Three things must be true, and none is a threshold: the user has
         approved it in the room's settings; the room is occupied, and that is
         the room's own presence sensor alone; and Automatic control is on. A
         room with no presence sensor counts as occupied, as it does for its
-        band, so approval is never a no-op [D068][D122]."""
+        band, so approval is never a no-op [D068][4.9]."""
         room, snap = run.config, run.snapshot
         if not room.network_approved or run.state.network is None:
             return False
@@ -1509,7 +1511,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
 
     def _network_learn(self, run: RoomRun, snap: Snapshot, now: datetime) -> None:
         """The network watches: correct it with the room's real response, then
-        record what it expects next [D122].
+        record what it expects next [4.9].
 
         It is corrected only by a measured reading, and only one step at a
         time; a correction is a bounded step, so a door left open moves it a
@@ -1519,6 +1521,16 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         if t is None or rh is None or heat is None:
             return
         state = run.state
+        room = run.config
+        # a stored network was fitted on the channels of the day it was made.
+        # This room's channels are its own — one per configured opening — so a
+        # shape that no longer matches is not a network for this room and is
+        # seeded again [4.9]
+        expected = len(channel_names(len(room.openings), len(room.interior_openings)))
+        if state.network is not None and state.network.inputs != expected:
+            state.network = None
+            run.network_step = None
+            run.network_seed.clear()
         e_room = vapour_pressure(t, rh)
         if run.network_step is not None:
             x, _predicted = run.network_step
@@ -1532,16 +1544,31 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 error = state.network.feedback(x, [t, e_room])
                 self._network_report(run, now, error=error)
             run.network_step = None
-        action = run.control.plan.first if run.control.plan is not None else None
+        # every published channel: the room's presence and its own openings,
+        # and what the unit is reported to be doing, not what the plan asked
+        # for. A command the limits refuse is not an action the room saw
+        # [D110][4.9]
+        modes = [h.mode for h in snap.heads if h.available]
+        cool = 1.0 if "cool" in modes else 0.0
+        dry = 1.0 if "dry" in modes else 0.0
+        heating = 1.0 if "heat" in modes else 0.0
+        fan = 1.0 if "fan_only" in modes else 0.0
+        asked = run.control_result.rate if run.control_result is not None else 0.0
+        rate = (abs(asked) if asked > 0 else 0.0) if cool or dry else \
+               (-abs(asked) if asked < 0 else 0.0) if heating else 0.0
+        presence = 1.0 if room.presence_sensor is None else \
+            (1.0 if snap.presence is not None and snap.presence.value is True else 0.0)
         x = channels(
-            room_t=t, room_rh=rh, room_e=e_room,
+            room_t=t, room_rh=rh, room_e=e_room, presence=presence,
+            openings=tuple(1.0 if f.value is True else 0.0 for f in snap.openings),
+            interior_openings=tuple(1.0 if f.value is True else 0.0 for f in snap.interior_openings),
             outdoor_t=snap.outdoor_temperature.value if snap.outdoor_temperature.value is not None else t,
             outdoor_rh=snap.outdoor_humidity.value if snap.outdoor_humidity.value is not None else rh,
             outdoor_wind_ms=snap.outdoor_wind_ms.value or 0.0,
             sun_on_glass=1.0 if snap.sun.on_glass else 0.0, sun_strength=snap.sun.s,
             hour=_local_hour(now),
-            kind=action.kind if action is not None else StepKind.REST,
-            rate=action.rate if action is not None else 0.0,
+            running=1.0 if any(seen_running(h) for h in snap.heads) else 0.0,
+            cool=cool, dry=dry, heat=heating, fan=fan, rate=rate,
             mass=run.answers.mass if run.answers.mass is not None else t,
         )
         predicted = state.network.predict_state(x) if state.network is not None else None
@@ -1551,7 +1578,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                         sample: bool | None = None) -> None:
         """The network's own record: each day's forecast error, and while it is
         learning, the share of its predicted five-minute points that land in
-        the band. Nothing reads this to promote or demote it [D122]."""
+        the band. Nothing reads this to promote or demote it [4.9]."""
         day = dt_util.as_local(now).date().isoformat()
         report = run.state.network_report
         days = list(report.get("days") or []) if isinstance(report, Mapping) else []
@@ -1573,7 +1600,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         """While the network is learning, what the plan's own optimiser would do
         on the network's forecasts: the room it believes it would keep. The
         first five-minute point of that path is scored against the band, and
-        nothing acts on it [D122]."""
+        nothing acts on it [4.9]."""
         network, comfort = run.state.network, run.comfort_result
         if network is None or comfort is None or run.control.network_in_charge:
             return
@@ -1668,7 +1695,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         """Every day at midnight: the scorecard and the model's day [Prop]."""
         for run in self.rooms.values():
             # taken before end_of_day clears it; the network's own real share
-            # has no half-hour exclusion and stops when it stops operating [D122]
+            # has no half-hour exclusion and stops when it stops operating [4.9]
             net_share = run.scorecard.network_in_band_share
             run.state.yesterday = run.scorecard.end_of_day()
             run.model.end_of_day(day)
@@ -1679,7 +1706,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                 if run.state.yesterday is not None:
                     ended["plan"] = run.state.yesterday.comfort_in_band
                 # fractions throughout, as "network" is; the plan's figure is a
-                # percentage because DayScore reports one [D122]
+                # percentage because DayScore reports one [4.9]
                 ended["network_real"] = round(net_share, 4) if net_share is not None else None
             run.state.network_report = {"days": days[-7:]}
         self.memory.learned()
@@ -1839,7 +1866,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
 
 
     def _network_view(self, run: RoomRun) -> dict[str, Any]:
-        """The network's rolling seven days for its sensor [D122].
+        """The network's rolling seven days for its sensor [4.9].
 
         While it is learning its share is the simulated day (the optimiser on
         its forecasts); once it is operating it is the real day, from the
@@ -1847,7 +1874,7 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         promotes or demotes anything."""
         days = [d for d in ((run.state.network_report or {}).get("days") or []) if isinstance(d, dict)]
         # while it is learning the days are simulated; once it operates they
-        # are its own real days, with nothing excluded [D122]
+        # are its own real days, with nothing excluded [4.9]
         simulated = [float(d["network"]) for d in days if isinstance(d.get("network"), (int, float))]
         real_days = [float(d["network_real"]) for d in days if isinstance(d.get("network_real"), (int, float))]
         # DayScore stores a percentage and this view returns fractions, as the

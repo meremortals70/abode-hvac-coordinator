@@ -40,9 +40,9 @@
 - **The network needs time before it is worth approving.** Its first
   transitions are all it has: until it has learned the room it forecasts worse
   than the grey-box model, and the report says so. It is seeded from the room's
-  own responses, never another room's figures [D122].
+  own responses, never another room's figures [4.9].
 - **A room with no presence sensor counts as occupied for ever**, as it does
-  for its band, so an approved network there never stands by [D068][D122].
+  for its band, so an approved network there never stands by [D068][4.9].
 - **While it is learning, the network's reported share is a simulated day**, not
   a measured one: the plan's optimiser on the network's forecasts. It is the
   closest an unapproved controller can be judged, and it is a forecast.
