@@ -34,6 +34,16 @@ Alpine 3.24, running as `www-data`, home `/opencode/home`.
 | `gh` | absent |
 | `jq`, `node`, `perl` | absent; `awk`, `sed`, `grep` (busybox) only |
 
+**Existing venv (check this before claiming HA/mypy/pytest is missing):**
+`/opencode/home/reviewvenv` exists in this sandbox. Verified 29 November 2026:
+Python 3.14.10, Home Assistant 2026.10.4, pytest 9.0.3, ruff 0.16.3,
+mypy 1.18.2, `pytest-homeassistant-custom-component==0.13.375`. It runs
+`tests/ha`, `mypy --strict`, and `ruff` here. Its ruff/mypy versions differ
+from the CI pins above (ruff 0.17.3, mypy 2.4.0); use the pinned `/tmp/rv`
+and `/tmp/ha` venvs when you need CI-equivalent versions or when
+`.githooks/pre-commit` is run as configured (it expects `/tmp/ha/bin/mypy`
+and `/tmp/ha/bin/python`).
+
 **So here: every check runs, including the types.** Lint, `mypy --strict`,
 pure, simulation and `tests/ha`, the last two with coverage. Earlier notes said
 otherwise twice — first that the HA suite could not run, then that mypy could
