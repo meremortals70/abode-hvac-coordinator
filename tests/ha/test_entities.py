@@ -4,6 +4,7 @@ what each control does."""
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
@@ -251,3 +252,32 @@ async def test_an_edited_room_has_the_entities_its_new_settings_give(
     await hass.async_block_till_done()
     assert _state(hass, "select.office_unit_mode") == "heat"  # follows the new unit
     assert reg.async_get_entity_id("select", DOMAIN, f"{ROOM_ID}_unit_mode") == "select.office_unit_mode"
+
+
+async def test_the_network_report_is_a_share_and_starts_when_it_operates(
+    hass: HomeAssistant, climate_calls: dict[str, list[ServiceCall]]
+) -> None:
+    """The sensor multiplies a share by 100, so the view returns fractions;
+    the stored plan figures are DayScore percentages. While operating the
+    network's share is its own real days, with no half hour taken off [D122]."""
+    set_house_states(hass)
+    entry = await setup_entry(hass)
+    coordinator = entry.runtime_data.coordinator
+    run = SimpleNamespace(
+        state=SimpleNamespace(network_report={"days": [
+            {"day": "2026-11-27", "network": 0.5, "plan": 80.0, "network_real": 0.9},
+            {"day": "2026-11-28", "network": 0.7, "plan": 90.0, "network_real": 0.8},
+        ]}),
+        control=SimpleNamespace(network_in_charge=False),
+        config=SimpleNamespace(network_approved=False),
+        scorecard=SimpleNamespace(in_band_share=0.6, network_in_band_share=None),
+    )
+    view = coordinator._network_view(run)
+    assert view["network_share"] == pytest.approx(0.6)  # the simulated days
+    assert view["network_plan_share"] == pytest.approx((0.8 + 0.9 + 0.6) / 3)
+    run.control.network_in_charge = True
+    run.config.network_approved = True
+    run.scorecard.network_in_band_share = 1.0
+    view = coordinator._network_view(run)
+    assert view["network_share"] == pytest.approx((0.9 + 0.8 + 1.0) / 3)
+    assert view["network_plan_share"] is None

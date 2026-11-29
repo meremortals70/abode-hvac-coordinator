@@ -10,6 +10,14 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
 
 ### Fixed
 
+- **The network's measure starts when it operates, and every share it reports
+  is a percentage.** Its real share was read from the plan's scorecard, so the
+  first half hour of an autonomy spell was taken off the network's measure too,
+  and the plan's share beside it mixed a stored percentage with a ratio that
+  the sensor then multiplied by 100. The network now keeps its own measure from
+  the moment it starts operating, with no half hour excluded, and the report
+  returns fractions throughout [D122].
+
 - **A unit with its own meter is never judged by the house total.** When the
   meter could not decide, the compressor state fell through to the house load,
   which cannot see a 110 W inverter against an 800 W house. On 27 November that
@@ -42,53 +50,6 @@ Headings used: **Fixed**, **Changed**, **Added**, **Removed**.
   band over the rolling seven days. While the network is learning it is a
   simulated day on its forecasts; once it operates it is the real day, with the
   plan's own share beside it. [D122]
-
-- **A learned controller can be fitted off-line and loaded per room (4.9,
-  [I7]).** The policy is a small linear model over named features — the
-  distance from the band's centre, how far outside the band the room is, the
-  price now and next hour, the outdoor temperature, the sun, the hour and the
-  mass. Its weights are fitted by `tests/sim/train_history.py` from the room's
-  stored model, its own published band and the recorder's recorded weather.
-  A policy stored with a room is proposed beside the plan on each replan; the
-  proposal is recorded as `other_proposal` and **acted on by nobody**, so the
-  plan and PID drive every command. **Nothing installs a policy yet** — there
-  is no service or options key for it, and none is supplied — so in a live
-  installation the proposal is always absent. The field is reserved for the
-  handover that is not built.
-
-- **`plan.evaluate_actions` and `plan.allowed_actions`.** One chosen action can
-  now be scored and given the half-hour path the PID follows, which is what a
-  policy needs; the minimum run and rest are exposed as the actions a policy
-  may choose from. The plan's own calculation is unchanged.
-
-- **The whole-loop simulation takes a policy** (`tests/sim/test_loop.py`), with
-  two tests: a policy that copies the plan reproduces the plan's own day
-  exactly, and a policy that always rests does not.
-
-  **The learner is not competitive, and this is measured, not assumed.** Four
-  fits were run and scored on days they were not trained on; the plan held the
-  room in band 100% of the time with 11-16 starts over 3-4 days.
-
-  | Target | In band | Starts |
-  | --- | --- | --- |
-  | imitate the plan's choice | 37.8% | 8 |
-  | predict the plan's rate (4.9's output) | 39.7% | 0 |
-  | imitate the model's half-hour cost | 39.7% | 0 |
-  | outcome search in the loop | 34.0-40.8% | 107-113 |
-
-  The first three collapsed to "always rest" for one reason: every dataset
-  gathered under the plan contains only the states the plan keeps the room
-  in, where resting is almost always cheapest. The fitted policy then meets
-  states it never saw — the room above its band — and still rests. The fourth
-  put the policy in the loop and learnt to hold the band by blasting the unit:
-  it reached 100% on its one training day, then 34-41% with a hundred starts
-  on days it had not seen.
-
-  The next step is a proper outcome-based trainer: episodes the policy
-  explores, a held-out validation set, and enough rounds of it to matter —
-  hours of compute and an agreed algorithm, not another change of label. The
-  arbiter keeps the plan and PID in charge, which is the design working; no
-  claim is made that the learned controller has earned control.
 
 ### Changed
 

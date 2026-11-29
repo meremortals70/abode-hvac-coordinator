@@ -1641,7 +1641,8 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
                               running=running, draw_kw=draw,
                               price=snap.tariff_now.price if snap.tariff_now is not None else None,
                               way=next(iter(ways)) if len(ways) == 1 else 0,
-                              automatic=run.state.choices.automatic_control)
+                              automatic=run.state.choices.automatic_control,
+                              network_operating=run.control.network_in_charge)
         weekly = run.model.trust.weekly_errors
         run.scorecard.learning = weekly[-1][1] if weekly else None
         # a sensor is present only when it was read: a unit's own reading
@@ -1666,13 +1667,20 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
     def _midnight(self, day: str) -> None:
         """Every day at midnight: the scorecard and the model's day [Prop]."""
         for run in self.rooms.values():
+            # taken before end_of_day clears it; the network's own real share
+            # has no half-hour exclusion and stops when it stops operating [D122]
+            net_share = run.scorecard.network_in_band_share
             run.state.yesterday = run.scorecard.end_of_day()
             run.model.end_of_day(day)
             self._network_report(run, dt_util.utcnow().replace(hour=0, minute=0), error=None)
             days = list((run.state.network_report or {}).get("days") or [])
             ended = next((d for d in days if isinstance(d, dict) and d.get("day") == day), None)
-            if ended is not None and run.state.yesterday is not None:
-                ended["plan"] = run.state.yesterday.comfort_in_band
+            if ended is not None:
+                if run.state.yesterday is not None:
+                    ended["plan"] = run.state.yesterday.comfort_in_band
+                # fractions throughout, as "network" is; the plan's figure is a
+                # percentage because DayScore reports one [D122]
+                ended["network_real"] = round(net_share, 4) if net_share is not None else None
             run.state.network_report = {"days": days[-7:]}
         self.memory.learned()
 
@@ -1838,16 +1846,23 @@ class AbodeHvacCoordinator(DataUpdateCoordinator[CycleData]):
         scorecard. The plan's share is the real day it drove. Nothing here
         promotes or demotes anything."""
         days = [d for d in ((run.state.network_report or {}).get("days") or []) if isinstance(d, dict)]
-        shares = [float(d["network"]) for d in days if isinstance(d.get("network"), (int, float))]
-        plan_shares = [float(d["plan"]) for d in days if isinstance(d.get("plan"), (int, float))]
+        # while it is learning the days are simulated; once it operates they
+        # are its own real days, with nothing excluded [D122]
+        simulated = [float(d["network"]) for d in days if isinstance(d.get("network"), (int, float))]
+        real_days = [float(d["network_real"]) for d in days if isinstance(d.get("network_real"), (int, float))]
+        # DayScore stores a percentage and this view returns fractions, as the
+        # sensor multiplies by 100
+        plan_shares = [float(d["plan"]) / 100.0 for d in days if isinstance(d.get("plan"), (int, float))]
         error = next((float(d["error_c"]) for d in reversed(days)
                       if isinstance(d.get("error_c"), (int, float))), None)
         operating = run.control.network_in_charge
-        real = run.scorecard.in_band_share
-        network = real if operating and real is not None else (sum(shares) / len(shares) if shares else None)
-        if operating and real is not None:
+        if operating:
+            real = run.scorecard.network_in_band_share
+            values = real_days + ([real] if real is not None else [])
+            network = sum(values) / len(values) if values else None
             plan = None
         else:
+            network = sum(simulated) / len(simulated) if simulated else None
             today = run.scorecard.in_band_share
             values = plan_shares + ([today] if today is not None else [])
             plan = sum(values) / len(values) if values else None

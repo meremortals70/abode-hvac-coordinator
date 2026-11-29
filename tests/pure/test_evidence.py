@@ -251,6 +251,41 @@ class Scorecard(unittest.TestCase):
         s.observe(dt_s=3600, occupied=False, index=None, band=None, running=True, draw_kw=1.0, price=0.3)
         self.assertEqual(s.end_of_day().starts_per_hour, 1.0)
 
+    def test_the_networks_measure_starts_when_it_operates(self) -> None:
+        """The half hour the plan needs to bring a room down is not the
+        network's: its measure starts when it starts operating [D122]."""
+        s = ev.RoomScorecard()
+        self.spell(s)  # the plan's first half hour, not scored on the plan
+        self.assertIsNone(s.in_band_share)
+        self.assertIsNone(s.network_in_band_share)
+        # the network takes over: no half hour is excluded from its measure
+        s.observe(dt_s=1800, occupied=True, index=24.6, band=(23.0, 26.0), running=False, draw_kw=None,
+                  price=None, automatic=True, network_operating=True)
+        self.assertAlmostEqual(s.network_in_band_share, 1.0)
+        s.observe(dt_s=1800, occupied=True, index=27.0, band=(23.0, 26.0), running=False, draw_kw=None,
+                  price=None, automatic=True, network_operating=True)
+        self.assertAlmostEqual(s.network_in_band_share, 0.5)
+        # empty, or with no band, is not the network's measure either
+        s.observe(dt_s=1800, occupied=False, index=24.6, band=(23.0, 26.0), running=False, draw_kw=None,
+                  price=None, automatic=True, network_operating=True)
+        s.observe(dt_s=1800, occupied=True, index=None, band=None, running=False, draw_kw=None,
+                  price=None, automatic=True, network_operating=True)
+        self.assertAlmostEqual(s.network_in_band_share, 0.5)
+        s.end_of_day()
+        self.assertIsNone(s.network_in_band_share)
+
+    def test_the_networks_day_so_far_survives_a_restart(self) -> None:
+        s = ev.RoomScorecard()
+        s.observe(dt_s=1800, occupied=True, index=24.6, band=(23.0, 26.0), running=False, draw_kw=None,
+                  price=None, automatic=True, network_operating=True)
+        t = ev.RoomScorecard()
+        t.restore_today(s.today_dict("2026-11-08"), "2026-11-08", "2026-11-07")
+        self.assertAlmostEqual(t.network_in_band_share, 1.0)
+        u = ev.RoomScorecard()
+        u.restore_today({"day": "2026-11-08", "network_occupied_s": 60.0,
+                         "network_in_band_s": 120.0}, "2026-11-08", "2026-11-07")
+        self.assertIsNone(u.network_in_band_share)  # impossible figures are dropped
+
     def test_near_the_centre_is_within_0_3(self) -> None:
         s = ev.RoomScorecard()
         self.spell(s)

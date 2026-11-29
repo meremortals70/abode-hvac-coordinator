@@ -239,6 +239,8 @@ class RoomScorecard:
     _way: int = 0
     _spell_s: float = 0.0
     _automatic: bool = False
+    _net_occupied_s: float = 0.0
+    _net_in_band_s: float = 0.0
 
     def observe(
         self,
@@ -252,6 +254,7 @@ class RoomScorecard:
         price: float | None,
         way: int = 0,
         automatic: bool = False,
+        network_operating: bool = False,
     ) -> None:
         """One cycle of dt_s seconds. way: 1 cooling or drying, -1 heating,
         0 not running or not known; a running unit turned the other way is a
@@ -271,6 +274,13 @@ class RoomScorecard:
                 self._in_band_s += dt_s
             if abs(index - (lo + hi) / 2.0) <= NEAR_CENTRE + _EPS:
                 self._near_s += dt_s
+        # the network's own measure starts when it starts operating: the half
+        # hour the plan needs to bring a room down is the plan's alone [D122]
+        if network_operating and occupied and index is not None and band is not None:
+            lo, hi = band
+            self._net_occupied_s += dt_s
+            if lo <= index <= hi:
+                self._net_in_band_s += dt_s
         if running and (self._running is False or (self._running and way * self._way < 0)):
             self._starts += 1
         self._running = running
@@ -291,7 +301,11 @@ class RoomScorecard:
                 # the spell's own clock: a restart while Automatic control is on
                 # resumes the spell, so the first half hour is not excluded
                 # again [Prop]
-                "spell_s": self._spell_s, "automatic": self._automatic}
+                "spell_s": self._spell_s, "automatic": self._automatic,
+                # the network's measure has no spell clock: it stops when the
+                # network stops operating, not when a spell ends [D122]
+                "network_occupied_s": self._net_occupied_s,
+                "network_in_band_s": self._net_in_band_s}
 
     def restore_today(self, data: Mapping[str, Any] | None, today: str, yesterday: str) -> None:
         """Restore the day so far. A day stored before a restart that crossed
@@ -317,6 +331,14 @@ class RoomScorecard:
                          and math.isfinite(spell) and spell >= 0.0 else 0.0)
         automatic = data.get("automatic")
         self._automatic = automatic if isinstance(automatic, bool) else False
+        # stored after the network's measure existed: absent means it never
+        # operated that day, impossible figures are dropped [D122]
+        net = [data.get("network_occupied_s", 0.0), data.get("network_in_band_s", 0.0)]
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0.0
+               for v in net) and net[1] <= net[0]:
+            self._net_occupied_s, self._net_in_band_s = float(net[0]), float(net[1])
+        else:
+            self._net_occupied_s = self._net_in_band_s = 0.0
         if data.get("day") == yesterday:
             self.end_of_day()
 
@@ -326,6 +348,15 @@ class RoomScorecard:
         hour is not counted, because it is the room coming down from
         whatever it was left at [Prop]."""
         return None if self._occupied_s <= 0.0 else self._in_band_s / self._occupied_s
+
+    @property
+    def network_in_band_share(self) -> float | None:
+        """The share of the network's own operating time in band [D122].
+
+        Unlike the plan's share, nothing is excluded: the network's measure
+        starts when it starts operating, so there is no settling period to
+        take off."""
+        return None if self._net_occupied_s <= 0.0 else self._net_in_band_s / self._net_occupied_s
 
     def end_of_day(self) -> DayScore:
         """At midnight: the day's scores, kept as yesterday's; a new day starts."""
@@ -340,6 +371,7 @@ class RoomScorecard:
         running = self._running
         self._occupied_s = self._in_band_s = self._near_s = self._run_s = self._cost = 0.0
         self._starts, self._priced, self._running = 0, True, running
+        self._net_occupied_s = self._net_in_band_s = 0.0
         return score
 
     def as_dict(self) -> dict[str, Any]:
