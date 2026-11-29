@@ -89,3 +89,52 @@ class Kept(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Unreadable(unittest.TestCase):
+    """A stored value that cannot be read is dropped, never guessed [D031]."""
+
+    def test_the_network_report_keeps_only_what_it_can_read(self) -> None:
+        self.assertIsNone(mem._report(None))
+        self.assertIsNone(mem._report("not a report"))
+        out = mem._report({
+            "approved": "yes",
+            "days": [
+                "not a day",
+                {"day": "", "network": 0.5},
+                {"day": "2026-11-28", "network": True, "plan": "x", "error_c": 0.2, "samples": -1},
+                {"day": "2026-11-29", "network": 0.75, "plan": 80.0, "error_c": None, "samples": 4},
+            ],
+        })
+        assert out is not None
+        self.assertFalse(out["approved"])
+        self.assertEqual([d["day"] for d in out["days"]], ["2026-11-28", "2026-11-29"])
+        self.assertEqual(out["days"][0]["network"], None)  # a bool is not a share
+        self.assertEqual(out["days"][0]["samples"], 0)
+        self.assertAlmostEqual(out["days"][1]["network"], 0.75)
+        self.assertEqual(out["days"][1]["samples"], 4)
+
+    def test_a_time_that_is_not_an_aware_instant_is_no_time(self) -> None:
+        self.assertIsNone(mem._when("yesterday"))
+        self.assertIsNone(mem._when("2026-11-28T12:00:00"))  # naive
+        self.assertEqual(mem._when("2026-11-28T12:00:00+00:00"), datetime(2026, 11, 28, 12, tzinfo=UTC))
+
+    def test_choices_and_profile_take_their_defaults(self) -> None:
+        c = mem.choices_from_dict({"comfort_mode": "nonsense", "leave_pressed_at": "nope"})
+        self.assertEqual(c, models.RoomChoices())
+        good = {"hvac_modes": ["cool"], "fan_modes": ["auto"], "vertical_vanes": [], "horizontal_vanes": [],
+                "min_setpoint": 16.0, "max_setpoint": 30.0, "setpoint_step": 1.0,
+                "range_only": False, "takes_range": True}
+        self.assertEqual(mem.profile_from_dict({**good, "setpoint_step": 0.0}), None)
+        self.assertEqual(mem.profile_from_dict({**good, "range_only": "no"}), None)
+        self.assertEqual(mem.profile_from_dict({**good, "min_setpoint": 31.0}), None)
+        made = mem.profile_from_dict(good)
+        assert made is not None
+        self.assertEqual(made.step_reason, None)
+
+    def test_an_old_store_migrates_as_it_stands(self) -> None:
+        self.assertEqual(mem.migrate(1, 0, {"rooms": {}}), {"rooms": {}})
+
+    def test_no_weather_entity_means_no_weather_hour(self) -> None:
+        self.assertEqual(mem._weather_hour(None, T0), [])
+        self.assertEqual(mem._weather_units(None), (None, None))

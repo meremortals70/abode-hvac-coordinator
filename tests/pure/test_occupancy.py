@@ -57,3 +57,16 @@ class TheHoursAreLearned(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoredShares(unittest.TestCase):
+    def test_an_entry_that_is_not_a_number_is_dropped(self) -> None:
+        saved = {"hours": [True, "x", float("nan")] + [None] * 21}
+        p = occ.OccupancyProfile.from_dict(saved)
+        self.assertIsNone(p.at(0.0))  # a bool is not a share
+        self.assertIsNone(p.at(1.0))
+        self.assertIsNone(p.at(2.0))
+
+    def test_a_hours_list_of_the_wrong_length_is_ignored(self) -> None:
+        p = occ.OccupancyProfile.from_dict({"hours": [1.0]})
+        self.assertIsNone(p.at(0.0))
